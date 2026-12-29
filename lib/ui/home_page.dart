@@ -11,6 +11,7 @@ import '../core/microphone.dart';
 import '../core/native.dart' as native;
 import '../core/tune.dart';
 import '../main.dart';
+import 'logo.dart';
 import 'tune_page.dart';
 
 enum _Activity { idle, recording, searching }
@@ -294,6 +295,8 @@ class _HomePageState extends State<HomePage> {
         padding: const EdgeInsets.all(24),
         child: Column(
           children: [
+            const TunepalLogo(width: 220),
+            const SizedBox(height: 32),
             _RecordButton(
               activity: _activity,
               progress: _seconds / _musicSeconds,

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/library.dart';
 import 'core/my_tunes.dart';
 import 'core/score.dart';
+import 'ui/logo.dart';
 import 'ui/shell.dart';
 
 /// What the pages need, loaded once at startup.
@@ -43,12 +44,34 @@ Future<Services> _load() async {
   return Services(library, await MyTunes.open(library), engraver, loadSoundFont(), preferences);
 }
 
-ThemeData _theme(Brightness brightness) => ThemeData(
-  colorScheme: ColorScheme.fromSeed(
-    seedColor: const Color(0xff7da01f),
-    brightness: brightness,
-  ),
-);
+/// Tunepal's colours: the logo's green and grey on black.
+const _green = Color(0xffb0d20d);
+const _darkGreen = Color(0xff485506);
+
+ThemeData _theme() {
+  final colors = ColorScheme.fromSeed(seedColor: _green, brightness: Brightness.dark).copyWith(
+    primary: _green,
+    onPrimary: Colors.black,
+    primaryContainer: _darkGreen,
+    onPrimaryContainer: Colors.white,
+    secondary: _green,
+    onSecondary: Colors.black,
+    secondaryContainer: _darkGreen,
+    onSecondaryContainer: Colors.white,
+    surface: Colors.black,
+    onSurface: Colors.white,
+    onSurfaceVariant: const Color(0xffc8c8c8),
+    surfaceContainerLowest: Colors.black,
+    surfaceContainerLow: const Color(0xff1a1a1a),
+    surfaceContainer: const Color(0xff1a1a1a),
+    surfaceContainerHigh: const Color(0xff282828),
+    surfaceContainerHighest: const Color(0xff383838),
+    outline: const Color(0xff999999),
+    outlineVariant: const Color(0xff484848),
+    surfaceTint: Colors.transparent,
+  );
+  return ThemeData(colorScheme: colors);
+}
 
 class TunepalApp extends StatelessWidget {
   const TunepalApp({super.key, required this.services});
@@ -58,8 +81,7 @@ class TunepalApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Tunepal',
     debugShowCheckedModeBanner: false,
-    theme: _theme(Brightness.light),
-    darkTheme: _theme(Brightness.dark),
+    theme: _theme(),
     home: FutureBuilder(
       future: services,
       builder: (context, snapshot) {
@@ -71,7 +93,7 @@ class TunepalApp extends StatelessWidget {
                     padding: const EdgeInsets.all(24),
                     child: Text('Tunepal couldn\'t load its tunes.\n\n${snapshot.error}'),
                   )
-                : const CircularProgressIndicator(),
+                : const TunepalLogo(),
           ),
         );
       },

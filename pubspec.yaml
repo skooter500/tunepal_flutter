@@ -75,7 +75,7 @@ flutter:
     - assets/js/
     - assets/data/tunes.db
     - assets/sounds/tunepal.sf2
-    - assets/icon.png
+    - assets/logo.png
 
   fonts:
     - family: abc2svg

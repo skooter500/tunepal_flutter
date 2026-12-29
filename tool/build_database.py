@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Builds assets/data/tunes.db from the Android app's tunepal.db.
 
-Copies only what the app reads: the server's registration, query log and
-download tables are left out.
+The result is in git, so this is only for updating the collection. It needs the
+original Tunepal project beside this one, in a folder named tunepal. Copies only
+what the app reads: the server's registration, query log and download tables are
+left out.
 
 Usage: python3 tool/build_database.py
 """

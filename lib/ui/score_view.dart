@@ -5,9 +5,9 @@ import 'package:path_parsing/path_parsing.dart';
 
 import '../core/score.dart';
 
-/// Scores look like paper in dark mode too.
-const paperColor = Color(0xfffffdf7);
-const inkColor = Color(0xff1b1b1b);
+/// Scores are black on white, though the rest of the app is dark.
+const paperColor = Color(0xffffffff);
+const inkColor = Color(0xff000000);
 
 /// Draws an engraved score, one block below another.
 class ScoreView extends StatelessWidget {

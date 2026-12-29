@@ -1,10 +1,9 @@
-// Builds native/ into one library on every platform. The transcriber is
-// compiled from the Android app's sources, so there is only one copy of it.
+// Builds native/ into one library on every platform.
 import 'package:code_assets/code_assets.dart';
 import 'package:hooks/hooks.dart';
 import 'package:native_toolchain_c/native_toolchain_c.dart';
 
-const _transcriber = '../tunepal/app/src/main/cpp';
+const _transcriber = 'native/transcriber';
 
 void main(List<String> args) async {
   await build(args, (input, output) async {

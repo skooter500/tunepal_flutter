@@ -10,7 +10,7 @@ import 'package:tunepal/core/library.dart';
 import 'package:tunepal/core/native.dart' as native;
 import 'package:tunepal/core/score.dart';
 
-const _recording = '../tunepal/banish misfortune.mp3';
+const _recording = 'test/data/banish_misfortune.mp3';
 
 void main() {
   late TuneLibrary library;

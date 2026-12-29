@@ -10,14 +10,7 @@ Linux apps haven't been built yet.
 ## Set up
 
 1. Install [Flutter](https://docs.flutter.dev/get-started/install) 3.50 or later.
-2. Put the original Tunepal project beside this one, in a folder named `tunepal`.
-   The transcriber's source and the tune collection come from there. It's a
-   private repository, so this one can't be built without access to it.
-3. Build the tune database, which isn't in git:
-
-       python3 tool/build_database.py
-
-4. Run it:
+2. Run it:
 
        flutter run
 
@@ -40,12 +33,13 @@ with the C++ desktop workload.
 | `lib/core/score.dart` | Runs abc2svg and turns its output into shapes to draw |
 | `lib/core/native.dart` | Bindings to the native library |
 | `native/core.cpp` | Transcription and search |
+| `native/transcriber/` | Turns a recording into notes, from the original apps |
 | `native/script.c` | JavaScript engine for abc2svg |
 | `native/audio.c` | Recording, playback, audio files and the synth |
 | `hook/build.dart` | Builds the native library on every platform |
 
-The transcriber is compiled straight from `../tunepal/app/src/main/cpp`, so a change
-there reaches both this app and the Android one.
+`assets/data/tunes.db` holds the tune collection. `tool/build_database.py` makes it
+from the original project's database.
 
 ## Tests
 
@@ -53,6 +47,10 @@ there reaches both this app and the Android one.
 
 The tests use the real native library and database. To save pictures of the
 screens, set `SCREENSHOTS` to a folder that exists.
+
+## Icons
+
+`python3 tool/make_icons.py` makes every platform's icon from `assets/icon.png`.
 
 ## Regenerating the SoundFont
 
@@ -66,6 +64,7 @@ To change the instruments, edit `PROGRAMS` in that script and
 
 ## Licences
 
+`native/transcriber/FFT.cpp` is based on code from Audacity, which is under the GPL.
 abc2svg is LGPL-3.0-or-later. Its licence needs checking against the App Store's
 terms before an iOS release. QuickJS-ng, TinySoundFont and FluidR3 are MIT, and
 miniaudio is public domain or MIT-0. The texts are in `third_party_licenses/`.

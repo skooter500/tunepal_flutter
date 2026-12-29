@@ -121,7 +121,7 @@ void main() {
 
     test('brings over the original app\'s tunes', () async {
       final library = await TuneLibrary.openFile('assets/data/tunes.db');
-      const path = '../tunepal/app/src/main/assets/itunepal.sqlite';
+      const path = 'test/data/itunepal.sqlite';
       final original = sqlite3.open(path, mode: OpenMode.readOnly);
       final expected = original.select('SELECT title, tunepalid, source FROM tuneindex ORDER BY id DESC');
       mine.removeAll();
