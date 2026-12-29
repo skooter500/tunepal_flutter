@@ -1,0 +1,214 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import 'abc.dart';
+import 'library.dart';
+import 'tune.dart';
+
+/// The player's own tune book, newest first until they reorder it.
+class MyTunes extends ChangeNotifier {
+  MyTunes(this._db) {
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS my_tunes (
+        id INTEGER PRIMARY KEY, position INTEGER NOT NULL, tunepal_id TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL, alt_title TEXT NOT NULL, type TEXT NOT NULL, key_sig TEXT NOT NULL,
+        meter TEXT NOT NULL, source TEXT NOT NULL, notation TEXT NOT NULL,
+        starred INTEGER NOT NULL DEFAULT 0)''');
+    _load();
+  }
+
+  final Database _db;
+  var _tunes = <Tune>[];
+  List<Tune> get tunes => List.unmodifiable(_tunes);
+
+  static Future<MyTunes> open(TuneLibrary library) async {
+    final folder = await getApplicationSupportDirectory();
+    final file = File(p.join(folder.path, 'my_tunes.db'));
+    final isNew = !await file.exists();
+    final myTunes = MyTunes(sqlite3.open(file.path));
+    if (isNew && Platform.isAndroid) {
+      // Left by the original app, when this one is installed as its update
+      final original = File(p.join(folder.parent.path, 'databases', 'itunepal.sqlite'));
+      if (await original.exists()) {
+        try {
+          myTunes.importOriginal(original.path, library.sourceNames);
+        } on SqliteException catch (error) {
+          debugPrint('Couldn\'t bring over the original My Tunes: $error');
+        }
+      }
+    }
+    return myTunes;
+  }
+
+  void _load() {
+    _tunes = [
+      for (final row in _db.select('SELECT * FROM my_tunes ORDER BY position'))
+        Tune(
+          savedId: row['id'] as int,
+          tunepalId: row['tunepal_id'] as String,
+          title: row['title'] as String,
+          altTitle: row['alt_title'] as String,
+          type: row['type'] as String,
+          key: row['key_sig'] as String,
+          meter: row['meter'] as String,
+          source: row['source'] as String,
+          notation: row['notation'] as String,
+          starred: row['starred'] != 0,
+        ),
+    ];
+  }
+
+  void _change(void Function() work) {
+    _db.execute('BEGIN');
+    try {
+      work();
+      _db.execute('COMMIT');
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+    _load();
+    notifyListeners();
+  }
+
+  Tune? find(String tunepalId) =>
+      _tunes.where((tune) => tune.tunepalId == tunepalId).firstOrNull;
+
+  /// Gives tunes from a file their own IDs where they differ from the player's
+  /// saved version, such as a friend's setting, so that both can be kept.
+  List<Tune> separate(List<Tune> opened) => [
+    for (final tune in opened)
+      if (find(tune.tunepalId) case final saved? when !sameMusic(saved, tune))
+        tuneFromAbc(tune.notation!)
+      else
+        tune,
+  ];
+
+  /// Adds [added] at the top, or from [position]. Skips any that are here
+  /// already, and returns how many were new.
+  int add(List<Tune> added, {int position = 0}) {
+    final known = {for (final tune in _tunes) tune.tunepalId};
+    final fresh = [
+      for (final tune in added)
+        if (known.add(tune.tunepalId)) tune,
+    ];
+    if (fresh.isEmpty) return 0;
+    _change(() {
+      _db.execute(
+        'UPDATE my_tunes SET position = position + ? WHERE position >= ?',
+        [fresh.length, position],
+      );
+      for (final (i, tune) in fresh.indexed) {
+        _db.execute(
+          '''
+          INSERT INTO my_tunes (position, tunepal_id, title, alt_title, type, key_sig,
+            meter, source, notation, starred) VALUES (?,?,?,?,?,?,?,?,?,?)''',
+          [
+            position + i,
+            tune.tunepalId,
+            tune.title,
+            tune.altTitle,
+            tune.type,
+            tune.key,
+            tune.meter,
+            tune.source,
+            tune.notation!,
+            tune.starred ? 1 : 0,
+          ],
+        );
+      }
+    });
+    return fresh.length;
+  }
+
+  /// Saves an edited tune over the one with the same ID, or adds it.
+  void save(Tune tune) {
+    if (find(tune.tunepalId) == null) {
+      add([tune]);
+      return;
+    }
+    _change(
+      () => _db.execute(
+        '''
+        UPDATE my_tunes SET title = ?, alt_title = ?, type = ?, key_sig = ?, meter = ?,
+          notation = ? WHERE tunepal_id = ?''',
+        [tune.title, tune.altTitle, tune.type, tune.key, tune.meter, tune.notation!, tune.tunepalId],
+      ),
+    );
+  }
+
+  void setStarred(Tune tune, bool starred) => _change(
+    () => _db.execute('UPDATE my_tunes SET starred = ? WHERE tunepal_id = ?', [
+      starred ? 1 : 0,
+      tune.tunepalId,
+    ]),
+  );
+
+  /// Removes a tune, and returns the position to [add] it back at.
+  int remove(Tune tune) {
+    final position = _tunes.indexWhere((other) => other.tunepalId == tune.tunepalId);
+    if (position < 0) return 0;
+    final order = [..._tunes]..removeAt(position);
+    _change(() {
+      _db.execute('DELETE FROM my_tunes WHERE tunepal_id = ?', [tune.tunepalId]);
+      _number(order);
+    });
+    return position;
+  }
+
+  void removeAll() => _change(() => _db.execute('DELETE FROM my_tunes'));
+
+  /// Moves the tune at [from] so that it ends up at [to].
+  void move(int from, int to) {
+    final order = [..._tunes];
+    order.insert(to, order.removeAt(from));
+    _change(() => _number(order));
+  }
+
+  void _number(List<Tune> order) {
+    final statement = _db.prepare('UPDATE my_tunes SET position = ? WHERE id = ?');
+    for (final (i, tune) in order.indexed) {
+      statement.execute([i, tune.savedId]);
+    }
+    statement.close();
+  }
+
+  /// Copies the tunes from the original Android app's database at [path].
+  int importOriginal(String path, Map<int, String> sourceNames) {
+    final db = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      // Some columns were added over the years, so any might be missing
+      return add([
+        for (final row in db.select('SELECT * FROM tuneindex ORDER BY id DESC'))
+          if ('${row['notation'] ?? ''}'.trim().isNotEmpty)
+            _original(row, sourceNames),
+      ]);
+    } finally {
+      db.close();
+    }
+  }
+
+  static Tune _original(Row row, Map<int, String> sourceNames) {
+    String text(String column) =>
+        row.containsKey(column) ? '${row[column] ?? ''}' : '';
+    final read = tuneFromAbc(
+      text('notation').replaceAll(RegExp(r'\r\n?'), '\n'),
+      tunepalId: text('tunepalid').isEmpty ? null : text('tunepalid'),
+    );
+    return Tune(
+      tunepalId: read.tunepalId,
+      title: text('title').isEmpty ? read.title : text('title'),
+      altTitle: text('alt_title'),
+      type: text('tune_type').isEmpty ? read.type : text('tune_type'),
+      key: text('key_sig').isEmpty ? read.key : text('key_sig'),
+      meter: read.meter,
+      source: sourceNames[row['source']] ?? '',
+      notation: read.notation,
+      starred: (int.tryParse(text('starred')) ?? 0) != 0,
+    );
+  }
+}

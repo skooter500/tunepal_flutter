@@ -1,0 +1,277 @@
+// Audio capture, playback, file decoding and MIDI synthesis.
+#include "tunepal_core.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MA_NO_ENCODING
+#define MA_NO_GENERATION
+#define MA_NO_ENGINE
+#define MA_NO_NODE_GRAPH
+#define MA_NO_RESOURCE_MANAGER
+#define MINIAUDIO_IMPLEMENTATION
+#include "miniaudio.h"
+
+#define TSF_IMPLEMENTATION
+#include "tsf.h"
+
+#define RECORD_RATE 22050
+#define SAMPLE_SCALE 32768.0f // the transcriber works on the 16-bit scale
+
+const char *tp_audio_error(int32_t code) { return ma_result_description((ma_result) code); }
+
+int32_t tp_decode_file(const char *path, float **out)
+{
+	ma_decoder_config config = ma_decoder_config_init(ma_format_f32, 1, RECORD_RATE);
+	ma_uint64 frames = 0;
+	void *pcm = NULL;
+	if (ma_decode_file(path, &config, &frames, &pcm) != MA_SUCCESS) return -1;
+	*out = (float *) malloc((size_t) frames * sizeof(float) + 1);
+	for (ma_uint64 i = 0; i < frames; i++) (*out)[i] = ((float *) pcm)[i] * SAMPLE_SCALE;
+	ma_free(pcm, NULL);
+	return (int32_t) frames;
+}
+
+// One context for both directions. On iOS the app manages the audio session
+// itself (AppDelegate.swift), to turn the system's voice processing off.
+static ma_context *audio_context(void)
+{
+	static ma_context context;
+	static int ready = 0;
+	if (!ready)
+	{
+		ma_context_config config = ma_context_config_init();
+		config.coreaudio.sessionCategory = ma_ios_session_category_none;
+		config.coreaudio.noAudioSessionActivate = MA_TRUE;
+		config.coreaudio.noAudioSessionDeactivate = MA_TRUE;
+		if (ma_context_init(NULL, 0, &config, &context) != MA_SUCCESS) return NULL;
+		ready = 1;
+	}
+	return &context;
+}
+
+// --- Recording ---
+
+static ma_device record_device;
+static int record_open = 0;
+static float *record_buffer = NULL;
+static ma_uint32 record_capacity = 0;
+static ma_uint32 record_count = 0; // atomic
+static float record_level = 0;     // atomic
+
+static void on_record(ma_device *device, void *output, const void *input, ma_uint32 frames)
+{
+	(void) device;
+	(void) output;
+	const ma_uint32 count = record_count;
+	const ma_uint32 room = record_capacity - count;
+	float peak = 0;
+	if (frames > room) frames = room;
+	for (ma_uint32 i = 0; i < frames; i++)
+	{
+		const float sample = ((const float *) input)[i];
+		if (fabsf(sample) > peak) peak = fabsf(sample);
+		record_buffer[count + i] = sample * SAMPLE_SCALE;
+	}
+	ma_atomic_store_f32(&record_level, peak);
+	ma_atomic_store_32(&record_count, count + frames);
+}
+
+void tp_record_stop(void)
+{
+	if (record_open) ma_device_uninit(&record_device);
+	record_open = 0;
+}
+
+int32_t tp_record_start(float seconds)
+{
+	tp_record_stop();
+	free(record_buffer);
+	record_capacity = (ma_uint32) (seconds * RECORD_RATE);
+	record_buffer = (float *) calloc(record_capacity, sizeof(float));
+	record_count = 0;
+	record_level = 0;
+
+	ma_device_config config = ma_device_config_init(ma_device_type_capture);
+	config.capture.format = ma_format_f32;
+	config.capture.channels = 1;
+	config.sampleRate = RECORD_RATE;
+	config.dataCallback = on_record;
+	// The microphone source the original Android app uses, so that both hear alike
+	config.aaudio.inputPreset = ma_aaudio_input_preset_generic;
+	config.opensl.recordingPreset = ma_opensl_recording_preset_generic;
+	// Bigger buffers, which are less likely to drop anything
+	config.performanceProfile = ma_performance_profile_conservative;
+	ma_result result = ma_device_init(audio_context(), &config, &record_device);
+	if (result != MA_SUCCESS) return result;
+	record_open = 1;
+	result = ma_device_start(&record_device);
+	if (result != MA_SUCCESS) tp_record_stop();
+	return result;
+}
+
+int32_t tp_record_poll(float *level, int32_t *music)
+{
+	const int32_t count = (int32_t) ma_atomic_load_32(&record_count);
+	*level = ma_atomic_load_f32(&record_level);
+	// The callback only writes past count
+	*music = tp_music_heard(record_buffer, count);
+	return count;
+}
+
+int32_t tp_record_read(float *out, int32_t capacity)
+{
+	const int32_t count = (int32_t) ma_atomic_load_32(&record_count);
+	const int32_t n = count < capacity ? count : capacity;
+	memcpy(out, record_buffer, (size_t) n * sizeof(float));
+	return n;
+}
+
+// --- Playback ---
+
+static ma_device play_device;
+static int play_open = 0;
+static float *play_pcm = NULL;
+static ma_uint32 play_frames, play_loop;
+static ma_uint32 play_cursor; // atomic
+static int play_first_pass;
+
+static void on_play(ma_device *device, void *output, const void *input, ma_uint32 frames)
+{
+	(void) device;
+	(void) input;
+	float *out = (float *) output;
+	ma_uint32 at = play_cursor;
+	for (ma_uint32 i = 0; i < frames; i++)
+	{
+		out[i * 2] = play_pcm[at * 2];
+		out[i * 2 + 1] = play_pcm[at * 2 + 1];
+		if (!play_first_pass && play_loop + at < play_frames)
+		{
+			out[i * 2] += play_pcm[(play_loop + at) * 2];
+			out[i * 2 + 1] += play_pcm[(play_loop + at) * 2 + 1];
+		}
+		if (++at >= play_loop)
+		{
+			at = 0;
+			play_first_pass = 0;
+		}
+	}
+	ma_atomic_store_32(&play_cursor, at);
+}
+
+void tp_play_stop(void)
+{
+	if (play_open) ma_device_uninit(&play_device);
+	play_open = 0;
+}
+
+int32_t tp_play_start(float *pcm, int32_t frames, int32_t loop_frames,
+                      int32_t rate, int32_t start_frame)
+{
+	tp_play_stop();
+	free(play_pcm);
+	play_pcm = pcm;
+	if (loop_frames <= 0 || loop_frames > frames) return MA_INVALID_ARGS;
+	play_frames = (ma_uint32) frames;
+	play_loop = (ma_uint32) loop_frames;
+	play_cursor = start_frame > 0 && start_frame < loop_frames ? (ma_uint32) start_frame : 0;
+	play_first_pass = 1;
+
+	ma_device_config config = ma_device_config_init(ma_device_type_playback);
+	config.playback.format = ma_format_f32;
+	config.playback.channels = 2;
+	config.sampleRate = (ma_uint32) rate;
+	config.dataCallback = on_play;
+	ma_result result = ma_device_init(audio_context(), &config, &play_device);
+	if (result != MA_SUCCESS) return result;
+	play_open = 1;
+	result = ma_device_start(&play_device);
+	if (result != MA_SUCCESS) tp_play_stop();
+	return result;
+}
+
+int32_t tp_play_pause(int32_t paused)
+{
+	if (!play_open) return MA_INVALID_OPERATION;
+	return paused ? ma_device_stop(&play_device) : ma_device_start(&play_device);
+}
+
+int32_t tp_play_position(void) { return (int32_t) ma_atomic_load_32(&play_cursor); }
+
+// --- Synth ---
+
+typedef struct
+{
+	int32_t frame;
+	int32_t on;
+	int32_t key;
+	int32_t program;
+} synth_event;
+
+// Note-offs come first, so that a repeated note is struck again
+static int by_frame(const void *a, const void *b)
+{
+	const synth_event *x = (const synth_event *) a, *y = (const synth_event *) b;
+	if (x->frame != y->frame) return x->frame < y->frame ? -1 : 1;
+	return x->on - y->on;
+}
+
+int32_t tp_synth_render(const uint8_t *sf2, int32_t sf2_length, const float *events,
+                        int32_t event_count, float seconds, float tail, int32_t rate, float **out)
+{
+	const int32_t frames = (int32_t) ((seconds + tail) * rate);
+	tsf *synth = tsf_load_memory(sf2, sf2_length);
+	if (!synth || frames <= 0)
+	{
+		tsf_close(synth);
+		return -1;
+	}
+	tsf_set_output(synth, TSF_STEREO_INTERLEAVED, rate, 0);
+
+	synth_event *queue = (synth_event *) malloc(sizeof(synth_event) * 2 * (size_t) (event_count + 1));
+	for (int32_t i = 0; i < event_count; i++)
+	{
+		const float *e = events + i * 4;
+		const int32_t start = (int32_t) (e[0] * rate);
+		int32_t length = (int32_t) (e[1] * rate);
+		if (length < 1) length = 1;
+		const int32_t program = tsf_get_presetindex(synth, 0, (int) e[3]);
+		const int32_t key = (int32_t) lroundf(e[2]);
+		synth_event on = {start, 1, key, program < 0 ? 0 : program};
+		synth_event off = on;
+		off.frame = start + length;
+		off.on = 0;
+		queue[i * 2] = on;
+		queue[i * 2 + 1] = off;
+	}
+	qsort(queue, (size_t) event_count * 2, sizeof(synth_event), by_frame);
+
+	float *pcm = (float *) calloc((size_t) frames * 2, sizeof(float));
+	int32_t at = 0;
+	for (int32_t i = 0; i < event_count * 2; i++)
+	{
+		int32_t until = queue[i].frame < frames ? queue[i].frame : frames;
+		if (until > at)
+		{
+			tsf_render_float(synth, pcm + (size_t) at * 2, until - at, 0);
+			at = until;
+		}
+		if (queue[i].on) tsf_note_on(synth, queue[i].program, queue[i].key, 0.8f);
+		else tsf_note_off(synth, queue[i].program, queue[i].key);
+	}
+	if (frames > at) tsf_render_float(synth, pcm + (size_t) at * 2, frames - at, 0);
+
+	float peak = 0;
+	for (int32_t i = 0; i < frames * 2; i++)
+		if (fabsf(pcm[i]) > peak) peak = fabsf(pcm[i]);
+	// Headroom for the tail overlapping the start of the loop
+	if (peak > 0)
+		for (int32_t i = 0; i < frames * 2; i++) pcm[i] *= 0.7f / peak;
+
+	free(queue);
+	tsf_close(synth);
+	*out = pcm;
+	return frames;
+}
