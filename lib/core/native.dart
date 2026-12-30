@@ -288,7 +288,8 @@ class RenderedAudio {
   final int loopFrames;
 }
 
-/// Plays [notes], four numbers each: start, duration, pitch and program.
+/// Plays [notes], five numbers each: start, duration, pitch, program
+/// and loudness.
 RenderedAudio? synthesiseEvents(Uint8List soundFont, Float32List notes, double seconds) {
   const tail = 1.0;
   return using((arena) {
@@ -301,7 +302,7 @@ RenderedAudio? synthesiseEvents(Uint8List soundFont, Float32List notes, double s
       sf2,
       soundFont.length,
       events,
-      notes.length ~/ 4,
+      notes.length ~/ 5,
       seconds,
       tail,
       RenderedAudio.rate,

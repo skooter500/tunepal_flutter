@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/instruments.dart';
 import '../core/microphone.dart';
 import '../core/native.dart' as native;
+import '../core/performance.dart';
 import '../core/score.dart';
 import '../core/sharing.dart';
 import '../core/tune.dart';
@@ -39,6 +40,7 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
   double? _width;
 
   late var _program = widget.services.preferences.getInt('program') ?? instruments.keys.first;
+  late var _natural = widget.services.preferences.getBool('natural') ?? true;
   var _speed = 1.0;
   var _playing = false;
   var _preparing = false;
@@ -125,7 +127,14 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
     final request = ++_request;
     setState(() => _preparing = true);
     final soundFont = await widget.services.soundFont;
-    final audio = await synthesise(soundFont, score.notes, _speed, _program);
+    final audio = await synthesise(
+      soundFont,
+      score,
+      type: _tune.type,
+      speed: _speed,
+      program: _program,
+      natural: _natural,
+    );
     await preparePlayback();
     if (audio == null) {
       if (mounted) _failed('Couldn\'t make the sound for this tune.');
@@ -241,6 +250,12 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
         speed: _speed,
         onSpeed: (speed) => setState(() => _speed = speed),
         onSpeedChosen: _restartIfPlaying,
+        natural: _natural,
+        onNatural: (natural) {
+          setState(() => _natural = natural);
+          widget.services.preferences.setBool('natural', natural);
+          _restartIfPlaying();
+        },
         program: _program,
         onProgram: (program) {
           setState(() => _program = program);

@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tunepal/core/abc.dart';
 import 'package:tunepal/core/library.dart';
 import 'package:tunepal/core/native.dart' as native;
+import 'package:tunepal/core/performance.dart';
 import 'package:tunepal/core/score.dart';
 import 'package:tunepal/core/set_player.dart';
 
@@ -153,6 +154,11 @@ void main() {
     }
   });
 
+  test('a note with no length has no place in the beat', () {
+    final score = ScoreEngraver.engraveSync(scripts, 'X:1\nT:T\nM:4/4\nL:1/8\nK:D\nD0 DEFG|ABcd dcBA|\n', 700);
+    expect(score.onsets.every((onset) => onset.rate.isFinite && onset.rate > 0), isTrue);
+  });
+
   test('one unplayable note doesn\'t stop a tune from opening', () {
     final score = ScoreEngraver.engraveSync(scripts, library.notation(67055), 700);
     expect(score.notes.length, greaterThan(140));
@@ -172,7 +178,7 @@ void main() {
   });
 
   test('synth plays the right pitch', () {
-    final plan = schedule([(start: 0, duration: 1, pitch: 69)], 1, 73);
+    final plan = schedule([(start: 0, duration: 1, pitch: 69, loudness: 0.8)], 1, 1, 73);
     final audio = native.synthesiseEvents(soundFont, plan.events, plan.seconds)!;
     final pcm = Pointer<Int16>.fromAddress(audio.address).asTypedList(audio.frames * 2);
     // Of the notes nearby, A 440 should be by far the strongest
@@ -259,7 +265,7 @@ void main() {
     });
 
     test('of one tune can still loop forever', () {
-      final plan = schedule([(start: 0, duration: 1, pitch: 69)], 1, 73);
+      final plan = schedule([(start: 0, duration: 1, pitch: 69, loudness: 0.8)], 1, 1, 73);
       final audio = native.synthesiseEvents(soundFont, plan.events, plan.seconds)!;
       expect(native.playLoad([audio]), 0);
       final pcm = native.playMix(native.RenderedAudio.rate * 5);
@@ -267,5 +273,87 @@ void main() {
       expect(native.playPosition(), lessThan(audio.loopFrames));
       native.playStop();
     });
+  });
+
+  group('played naturally', () {
+    ({List<Note> exact, List<PlayedNote> natural}) play(String type, String meter, String music) {
+      final score = ScoreEngraver.engraveSync(scripts, 'X:1\nT:T\nM:$meter\nL:1/8\nK:D\n$music\n', 700);
+      return (exact: score.notes, natural: playNaturally(score.notes, score.onsets, Feel.of(type)));
+    }
+
+    // Where the notes come in each beat, on average
+    double place(List<PlayedNote> notes, double beat, int note, int perBeat) {
+      var sum = 0.0, n = 0;
+      for (var i = note; i < notes.length; i += perBeat) {
+        sum += notes[i].start / beat - i ~/ perBeat;
+        n++;
+      }
+      return sum / n;
+    }
+
+    test('hornpipes swing, and reels barely', () {
+      const music = 'DEFG ABcd|dcBA GFED|DEFG ABcd|dcBA GFED|';
+      expect(place(play('hornpipe', '4/4', music).natural, 0.5, 1, 2), closeTo(0.63, 0.02));
+      expect(place(play('reel', '4/4', music).natural, 0.5, 1, 2), closeTo(0.545, 0.02));
+    });
+
+    test('jigs lilt', () {
+      final notes = play('jig', '6/8', 'DEF GAB|cBA GFE|DEF GAB|cBA GFE|').natural;
+      expect(place(notes, 0.75, 1, 3), closeTo(0.375, 0.02));
+      expect(place(notes, 0.75, 2, 3), closeTo(0.675, 0.02));
+    });
+
+    test('dotted notes and triplets keep the rhythm they have', () {
+      expect(place(play('hornpipe', '4/4', 'D>EF>G A>Bc>d|').natural, 0.5, 1, 2), closeTo(0.75, 0.03));
+      expect(place(play('hornpipe', '4/4', '(3DEF (3GAB (3cBA (3GFE|').natural, 0.5, 1, 3), closeTo(1 / 3, 0.03));
+    });
+
+    test('a pickup leads into the first beat', () {
+      // Two quavers before the bar, so the beat is at the start of each pair
+      final notes = play('hornpipe', '4/4', 'DE|FGAB cdef|gfed cB|').natural;
+      expect(place(notes, 0.5, 1, 2), closeTo(0.63, 0.02));
+      expect(notes[2].loudness, greaterThan(notes[1].loudness));
+    });
+
+    test('the beat is louder', () {
+      final notes = play('reel', '4/4', 'DDDD DDDD|DDDD DDDD|DDDD DDDD|').natural;
+      double average(int from, int every) {
+        final some = [for (var i = from; i < notes.length; i += every) notes[i].loudness];
+        return some.reduce((a, b) => a + b) / some.length;
+      }
+
+      expect(average(0, 8), greaterThan(average(1, 2) + 0.08));
+    });
+
+    test('is the same length and the same every time', () {
+      const music = '|:~D3 E {g}F2 GA|B2 AG FEDC:|';
+      final (:exact, :natural) = play('reel', '4/4', music);
+      expect(natural, play('reel', '4/4', music).natural);
+      expect(natural, hasLength(exact.length));
+      expect(natural.first.start, 0);
+      for (final (i, note) in natural.indexed) {
+        expect(note.start, closeTo(exact[i].start, 0.05));
+      }
+    });
+
+    test('works for tunes of every kind', () async {
+      var checked = 0;
+      for (final book in library.books) {
+        final found = await library.browse(book, byTitle: false);
+        for (var i = 0; i < found.ids.length; i += found.ids.length ~/ 6 + 1) {
+          final tune = library.withNotation(library.tune(found.ids[i]));
+          final score = ScoreEngraver.engraveSync(scripts, tune.notation!, 700);
+          final natural = playNaturally(score.notes, score.onsets, Feel.of(tune.type));
+          for (final (n, note) in natural.indexed) {
+            final exact = score.notes[n];
+            expect(note.duration, inExclusiveRange(0, exact.duration * 1.6 + 0.03), reason: '${tune.title} ${found.ids[i]} note $n');
+            expect(note.start, closeTo(exact.start, 0.2), reason: '${tune.title} ${found.ids[i]} note $n');
+            expect(note.loudness, inInclusiveRange(0.3, 1));
+          }
+          checked++;
+        }
+      }
+      expect(checked, greaterThan(150));
+    }, timeout: const Timeout(Duration(minutes: 3)));
   });
 }

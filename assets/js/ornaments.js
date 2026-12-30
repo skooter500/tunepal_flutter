@@ -2,8 +2,50 @@
 // out rolls, trills and the like, and makes grace notes very long.
 //
 // Times are in seconds at normal speed, and in 1/1536ths of a whole note (units).
-// first is the tune's first symbol, and notes gets [start, duration, pitch].
-function ornamentPlayer(first, notes) {
+
+// Works out where in its bar and beat each note comes, before playback changes
+// the times. voices are the tune's, for the meter it starts in.
+function markBeats(first, voices) {
+  var C = abc2svg.C, bars = [], bar = null, meter = voices[0].meter, i, s, length, offset;
+  for (s = first; s; s = s.ts_next) {
+    if (s.type == C.METER) meter = s;
+    // Repeat signs can come in the middle of a bar, so these can be parts of bars
+    if (!bar || s.type == C.BAR && s.time > bar.start) {
+      if (bar) bar.end = s.time;
+      bars.push(bar = { start: s.time, end: s.time, notes: [] });
+    }
+    bar.meter = meter;
+    if (s.type == C.NOTE) {
+      bar.notes.push(s);
+      bar.end = Math.max(bar.end, s.time + s.dur);
+    }
+  }
+  bars = bars.filter(function (bar) { return bar.notes.length });
+  for (i = 0; i < bars.length; i++) {
+    bar = bars[i];
+    meter = bar.meter && bar.meter.wmeasure > 1 ? bar.meter : null;
+    if (!meter) continue;
+    length = bar.end - bar.start;
+    // A part of a bar is a pickup if it starts the tune or completes the one before
+    offset = 0;
+    if (length < meter.wmeasure && (i == 0 || bars[i - 1].left == length)) offset = meter.wmeasure - length;
+    bar.left = offset ? 0 : meter.wmeasure - length;
+    bar.notes.forEach(function (s) {
+      s.beat = { at: s.time - bar.start + offset, length: beatOf(meter), bar: meter.wmeasure };
+    });
+  }
+
+  // Three quavers in jigs, and otherwise a crotchet
+  function beatOf(meter) {
+    var part = meter.a_meter && meter.a_meter[0], top = part && Number(part.top);
+    return part && Number(part.bot) == 8 && top % 3 == 0 ? 576 : 384;
+  }
+}
+
+// first is the tune's first symbol. notes gets [start, duration, pitch, quick],
+// with quick for grace notes and the like, and onsets gets [time, place in the
+// bar, beat, bar, units a second] for each note as written.
+function ornamentPlayer(first, notes, onsets) {
   var CUT = .045, GRACE = .055, WRITTEN_ROLL = .07, TRILL = .075, QUAVER = 192,
       SCALE = [0, 2, 4, 5, 7, 9, 11],
       C = abc2svg.C, waiting = {}, played = {}, last = {}, s, g;
@@ -13,8 +55,8 @@ function ornamentPlayer(first, notes) {
     if (s.type == C.GRACE) for (g = s.extra; g; g = g.next) g.group = s;
   }
 
-  function add(start, duration, pitch) {
-    notes.push([start, duration, pitch]);
+  function add(start, duration, pitch, quick) {
+    notes.push([start, duration, pitch, quick ? 1 : 0]);
   }
 
   // The next note up or down the scale of the tune's key
@@ -33,13 +75,13 @@ function ornamentPlayer(first, notes) {
   // A flick of another note, on the beat, and then the note
   function cut(start, duration, pitch, by) {
     var short = Math.min(CUT, duration * .35);
-    add(start, short, by);
+    add(start, short, by, true);
     add(start + short, duration - short, pitch);
   }
 
-  function evenly(start, duration, pitches) {
+  function evenly(start, duration, pitches, quick) {
     pitches.forEach(function (pitch, i) {
-      add(start + duration * i / pitches.length, duration / pitches.length, pitch);
+      add(start + duration * i / pitches.length, duration / pitches.length, pitch, quick);
     });
   }
 
@@ -47,7 +89,7 @@ function ornamentPlayer(first, notes) {
   function thenHold(start, duration, pitches, each) {
     var n = pitches.length - 1;
     each = Math.min(each, duration * .6 / n);
-    evenly(start, each * n, pitches.slice(0, n));
+    evenly(start, each * n, pitches.slice(0, n), true);
     add(start + each * n, duration - each * n, pitches[n]);
   }
 
@@ -104,7 +146,7 @@ function ornamentPlayer(first, notes) {
   // Plays grace notes from start. Returns when they end.
   function playGraces(graces, start, each) {
     graces.forEach(function (chord, i) {
-      chord.forEach(function (pitch) { add(start + each * i, each, pitch) });
+      chord.forEach(function (pitch) { add(start + each * i, each, pitch, true) });
     });
     return start + each * graces.length;
   }
@@ -168,6 +210,7 @@ function ornamentPlayer(first, notes) {
     if (w && w.main == s && w.mainStart == start) start = w.newStart;
     else waiting[s.v] = null;
     duration = end - start;
+    if (s.beat && s.pdur > 0) onsets.push([start, s.beat.at, s.beat.length, s.beat.bar, s.dur / s.pdur]);
     units = s.dur * duration / s.pdur;
     // Only the top of a chord is ornamented
     note = s.notes[s.nhd];

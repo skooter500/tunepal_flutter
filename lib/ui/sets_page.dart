@@ -207,6 +207,7 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
   late final _sounds = SetSounds(services.engraver);
   late var _program = services.preferences.getInt('program') ?? instruments.keys.first;
   late var _repeats = services.preferences.getInt('setRepeats') ?? 3;
+  late var _natural = services.preferences.getBool('natural') ?? true;
   var _speed = 1.0;
   var _playing = false;
   var _preparing = false;
@@ -275,7 +276,7 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
     _planned = set.tunes;
     setState(() => _preparing = true);
     final soundFont = await services.soundFont;
-    final sounds = await _sounds.make(set.tunes, soundFont, _speed, _program);
+    final sounds = await _sounds.make(set.tunes, soundFont, _speed, _program, natural: _natural);
     await preparePlayback();
     final made = [for (final sound in sounds) ?sound];
     if (!mounted || request != _request) {
@@ -362,6 +363,12 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
     speed: _speed,
     onSpeed: (speed) => setState(() => _speed = speed),
     onSpeedChosen: _restartIfPlaying,
+    natural: _natural,
+    onNatural: (natural) {
+      setState(() => _natural = natural);
+      services.preferences.setBool('natural', natural);
+      _restartIfPlaying();
+    },
     program: _program,
     onProgram: (program) {
       setState(() => _program = program);

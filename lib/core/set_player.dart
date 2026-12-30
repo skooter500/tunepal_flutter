@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'native.dart' as native;
+import 'performance.dart';
 import 'score.dart';
 import 'tune.dart';
 
@@ -43,11 +44,11 @@ class SetTimeline {
   }
 }
 
-/// Makes the sound for a set of tunes, and remembers their notes.
+/// Makes the sound for a set of tunes, and remembers their scores.
 class SetSounds {
   SetSounds(this._engraver);
   final ScoreEngraver _engraver;
-  final _notes = <String, List<Note>>{};
+  final _scores = <String, Score>{};
 
   // Each one takes memory for its own copy of the instruments
   static const _atOnce = 3;
@@ -57,24 +58,33 @@ class SetSounds {
     List<Tune> tunes,
     Uint8List soundFont,
     double speed,
-    int program,
-  ) async {
+    int program, {
+    bool natural = true,
+  }) async {
     final sounds = <native.RenderedAudio?>[];
     for (var i = 0; i < tunes.length; i += _atOnce) {
       sounds.addAll(
         await Future.wait([
-          for (final tune in tunes.skip(i).take(_atOnce)) _sound(tune, soundFont, speed, program),
+          for (final tune in tunes.skip(i).take(_atOnce)) _sound(tune, soundFont, speed, program, natural),
         ]),
       );
     }
     return sounds;
   }
 
-  Future<native.RenderedAudio?> _sound(Tune tune, Uint8List soundFont, double speed, int program) async {
+  Future<native.RenderedAudio?> _sound(Tune tune, Uint8List soundFont, double speed, int program, bool natural) async {
     final notation = tune.notation!;
     try {
-      final notes = _notes[notation] ??= (await _engraver.engrave(notation, 800)).notes;
-      return notes.isEmpty ? null : await synthesise(soundFont, notes, speed, program);
+      final score = _scores[notation] ??= await _engraver.engrave(notation, 800);
+      if (score.notes.isEmpty) return null;
+      return await synthesise(
+        soundFont,
+        score,
+        type: tune.type,
+        speed: speed,
+        program: program,
+        natural: natural,
+      );
     } catch (_) {
       return null;
     }

@@ -13,8 +13,13 @@ import 'package:xml/xml.dart';
 
 import 'native.dart';
 
-/// A note to play, in seconds at normal speed.
-typedef Note = ({double start, double duration, double pitch});
+/// A note to play, in seconds at normal speed. [quick] is for grace notes, cuts
+/// and the like.
+typedef Note = ({double start, double duration, double pitch, bool quick});
+
+/// Where a written note comes in its bar. [at], [beat] and [bar] are in 1/1536ths
+/// of a whole note, and [rate] is how many of those there are to a second.
+typedef Onset = ({double time, double at, double beat, double bar, double rate});
 
 /// One staff system, or a block of text.
 class ScoreBlock {
@@ -71,9 +76,10 @@ class ScoreFont {
 }
 
 class Score {
-  const Score(this.blocks, this.notes, this.errors);
+  const Score(this.blocks, this.notes, this.onsets, this.errors);
   final List<ScoreBlock> blocks;
   final List<Note> notes;
+  final List<Onset> onsets;
   final String errors;
 }
 
@@ -120,7 +126,7 @@ function addLastEnding(first, notes, played, play) {
   }
 }
 function engrave(notation, options) {
-  var abc, notes = [], tune, audio, player, play, played = null;
+  var abc, notes = [], onsets = [], tune, audio, player, play, played = null;
   try {
     abc = draw(notation, options);
   } catch (e) {
@@ -129,9 +135,10 @@ function engrave(notation, options) {
   }
   tune = abc.tunes[0];
   if (tune) {
+    markBeats(tune[0], tune[1]);
     audio = ToAudio();
     audio.add(tune[0], tune[1], tune[3]);
-    play = ornamentPlayer(tune[0], notes);
+    play = ornamentPlayer(tune[0], notes, onsets);
     player = {
       conf: { speed: 1 }, tgen: 3600, v_c: [], c_i: [],
       stop: false, s_end: null, s_cur: tune[0], repn: false, repv: 0,
@@ -151,7 +158,7 @@ function engrave(notation, options) {
       addLastEnding(tune[0], notes, played, play);
     }
   }
-  return JSON.stringify({ svg: svg, notes: notes, errors: errors });
+  return JSON.stringify({ svg: svg, notes: notes, onsets: onsets, errors: errors });
 }
 ''';
 
@@ -201,6 +208,17 @@ class ScoreEngraver {
             start: (note[0] as num).toDouble(),
             duration: (note[1] as num).toDouble(),
             pitch: (note[2] as num).toDouble(),
+            quick: note[3] == 1,
+          ),
+      ],
+      [
+        for (final onset in result['onsets'] as List)
+          (
+            time: (onset[0] as num).toDouble(),
+            at: (onset[1] as num).toDouble(),
+            beat: (onset[2] as num).toDouble(),
+            bar: (onset[3] as num).toDouble(),
+            rate: (onset[4] as num).toDouble(),
           ),
       ],
       result['errors'] as String,
@@ -217,38 +235,6 @@ class ScoreEngraver {
       .where((line) => line.trim().isNotEmpty)
       .join('\n');
 }
-
-/// Lays out [notes] for the synth, and returns them with the loop length.
-({Float32List events, double seconds}) schedule(
-  List<Note> notes,
-  double speed,
-  int program,
-) {
-  final events = Float32List(notes.length * 4);
-  var end = 0.0;
-  for (var i = 0; i < notes.length; i++) {
-    final note = notes[i];
-    // Starting grace notes can fall just before zero
-    events[i * 4] = math.max(0, note.start / speed);
-    // A slight gap so that repeated notes are heard separately
-    events[i * 4 + 1] = note.duration / speed * 0.95;
-    events[i * 4 + 2] = note.pitch;
-    events[i * 4 + 3] = program.toDouble();
-    end = math.max(end, (note.start + note.duration) / speed);
-  }
-  return (events: events, seconds: end);
-}
-
-/// Makes the sound of [notes], away from the main isolate.
-Future<RenderedAudio?> synthesise(
-  Uint8List soundFont,
-  List<Note> notes,
-  double speed,
-  int program,
-) => Isolate.run(() {
-  final plan = schedule(notes, speed, program);
-  return synthesiseEvents(soundFont, plan.events, plan.seconds);
-});
 
 class _Style {
   const _Style({this.color, this.stroked = false, this.filled = true, this.strokeWidth = 0.7, this.anchor = 0, this.font = const ScoreFont(12, 'serif')});

@@ -270,6 +270,7 @@ typedef struct
 	int32_t on;
 	int32_t key;
 	int32_t program;
+	float loudness;
 } synth_event;
 
 // Note-offs come first, so that a repeated note is struck again
@@ -295,13 +296,13 @@ int32_t tp_synth_render(const uint8_t *sf2, int32_t sf2_length, const float *eve
 	synth_event *queue = (synth_event *) malloc(sizeof(synth_event) * 2 * (size_t) (event_count + 1));
 	for (int32_t i = 0; i < event_count; i++)
 	{
-		const float *e = events + i * 4;
+		const float *e = events + i * 5;
 		const int32_t start = (int32_t) (e[0] * rate);
 		int32_t length = (int32_t) (e[1] * rate);
 		if (length < 1) length = 1;
 		const int32_t program = tsf_get_presetindex(synth, 0, (int) e[3]);
 		const int32_t key = (int32_t) lroundf(e[2]);
-		synth_event on = {start, 1, key, program < 0 ? 0 : program};
+		synth_event on = {start, 1, key, program < 0 ? 0 : program, e[4]};
 		synth_event off = on;
 		off.frame = start + length;
 		off.on = 0;
@@ -320,7 +321,7 @@ int32_t tp_synth_render(const uint8_t *sf2, int32_t sf2_length, const float *eve
 			tsf_render_float(synth, pcm + (size_t) at * 2, until - at, 0);
 			at = until;
 		}
-		if (queue[i].on) tsf_note_on(synth, queue[i].program, queue[i].key, 0.8f);
+		if (queue[i].on) tsf_note_on(synth, queue[i].program, queue[i].key, queue[i].loudness);
 		else tsf_note_off(synth, queue[i].program, queue[i].key);
 	}
 	if (frames > at) tsf_render_float(synth, pcm + (size_t) at * 2, frames - at, 0);

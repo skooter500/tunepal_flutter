@@ -47,7 +47,8 @@ TP_API void tp_js_free(tp_js *js);
 TP_API char *tp_js_eval(tp_js *js, const char *code, int32_t length, const char *name);
 
 // --- Synth ---
-// events holds (seconds, duration, midi pitch, program) per note. Renders
+// events holds (seconds, duration, midi pitch, program, loudness) per note, with
+// loudness up to 1. Renders
 // stereo 16-bit samples covering seconds plus tail. Returns the frame count, or -1.
 TP_API int32_t tp_synth_render(const uint8_t *sf2, int32_t sf2_length,
                                const float *events, int32_t event_count,

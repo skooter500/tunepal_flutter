@@ -15,6 +15,8 @@ class PlayerBar extends StatelessWidget {
     required this.onSpeedChosen,
     required this.program,
     required this.onProgram,
+    required this.natural,
+    required this.onNatural,
     this.top,
   });
 
@@ -30,6 +32,10 @@ class PlayerBar extends StatelessWidget {
   final VoidCallback onSpeedChosen;
   final int program;
   final ValueChanged<int> onProgram;
+
+  /// Whether to play as a person might, and not exactly as written.
+  final bool natural;
+  final ValueChanged<bool> onNatural;
 
   /// More controls, above the others.
   final Widget? top;
@@ -74,6 +80,12 @@ class PlayerBar extends StatelessWidget {
                   itemBuilder: (_) => [
                     for (final MapEntry(:key, :value) in instruments.entries)
                       PopupMenuItem(value: key, child: Text(value)),
+                    const PopupMenuDivider(),
+                    CheckedPopupMenuItem(
+                      checked: natural,
+                      onTap: () => onNatural(!natural),
+                      child: const Text('Natural playing'),
+                    ),
                   ],
                   child: Padding(
                     padding: const EdgeInsets.all(12),
