@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -58,18 +59,12 @@ class MyTunes extends ChangeNotifier {
   static Future<MyTunes> open(TuneLibrary library) async {
     final folder = await getApplicationSupportDirectory();
     final file = File(p.join(folder.path, 'my_tunes.db'));
-    final isNew = !await file.exists();
     final myTunes = MyTunes(sqlite3.open(file.path));
-    if (isNew && Platform.isAndroid) {
-      // Left by the original app, when this one is installed as its update
-      final original = File(p.join(folder.parent.path, 'databases', 'itunepal.sqlite'));
-      if (await original.exists()) {
-        try {
-          myTunes.importOriginal(original.path, library.sourceNames);
-        } on SqliteException catch (error) {
-          debugPrint('Couldn\'t bring over the original My Tunes: $error');
-        }
-      }
+    // The original app's, when this one is installed as its update
+    if (Platform.isAndroid) {
+      final original = p.join(folder.parent.path, 'databases', 'itunepal.sqlite');
+      await myTunes.bringOver(original, library);
+      await myTunes.removeOriginalCollection(p.dirname(original));
     }
     return myTunes;
   }
@@ -270,38 +265,102 @@ class MyTunes extends ChangeNotifier {
     }
   }
 
-  /// Copies the tunes from the original Android app's database at [path].
-  int importOriginal(String path, Map<int, String> sourceNames) {
-    final db = sqlite3.open(path, mode: OpenMode.readOnly);
+  /// Adds the tunes from the original Android app's database at [path], once.
+  /// If that fails it's tried again the next time, and the original is never changed.
+  Future<void> bringOver(String path, TuneLibrary library) async {
+    if (_db.userVersion > 0) return;
+    Directory? copy;
     try {
-      // Some columns were added over the years, so any might be missing
-      return add([
-        for (final row in db.select('SELECT * FROM tuneindex ORDER BY id DESC'))
-          if ('${row['notation'] ?? ''}'.trim().isNotEmpty)
-            _original(row, sourceNames),
-      ]);
+      if (await File(path).exists()) {
+        // If the app was stopped partway through a change, SQLite needs to finish or
+        // undo it from these other files, which it can't do without writing
+        copy = await Directory(p.dirname(path)).createTemp('import');
+        for (final suffix in ['', '-journal', '-wal']) {
+          final file = File('$path$suffix');
+          if (await file.exists()) await file.copy(p.join(copy.path, 'original$suffix'));
+        }
+        importOriginal(p.join(copy.path, 'original'), library);
+      }
+      _db.userVersion = 1;
+    } catch (error) {
+      debugPrint('Couldn\'t bring over the original My Tunes: $error');
+    } finally {
+      try {
+        await copy?.delete(recursive: true);
+      } on FileSystemException catch (_) {}
+    }
+  }
+
+  /// Deletes the original app's 54 MB copy of the tune collection from [folder],
+  /// once the player's own tunes have been brought over. Those are in another
+  /// file, which stays.
+  Future<void> removeOriginalCollection(String folder) async {
+    if (_db.userVersion == 0) return;
+    for (final suffix in ['', '-journal', '-wal', '-shm', '.tmp']) {
+      final file = File(p.join(folder, 'tunepal.db$suffix'));
+      try {
+        if (await file.exists()) await file.delete();
+      } on FileSystemException catch (error) {
+        debugPrint('Couldn\'t delete ${file.path}: $error');
+      }
+    }
+  }
+
+  /// Copies the tunes from the original Android app's database at [path].
+  int importOriginal(String path, TuneLibrary library) {
+    final db = sqlite3.open(path, mode: OpenMode.readWrite);
+    try {
+      // Some columns were added over the years, so any might be missing. Text is
+      // read as bytes, as one bad character would otherwise stop everything
+      final columns = {
+        for (final row in db.select('PRAGMA table_info(tuneindex)')) row['name'] as String,
+      };
+      const wanted = ['tunepalid', 'title', 'alt_title', 'notation', 'tune_type', 'key_sig', 'source', 'starred'];
+      final rows = db.select('''
+        SELECT ${[
+          for (final name in wanted)
+            columns.contains(name) ? 'CAST($name AS BLOB) AS $name' : 'NULL AS $name',
+        ].join(', ')}
+        FROM tuneindex ORDER BY id DESC''');
+      final sources = library.sourceNames;
+      final tunes = <String, Tune>{};
+      for (final row in rows) {
+        var tune = _original(row, sources, library);
+        if (tunes[tune.tunepalId] case final other?) {
+          if (sameMusic(other, tune)) continue;
+          // Two versions of a tune
+          tune = tuneFromAbc(tune.notation!, tunepalId: newTunepalId(), source: tune.source).withDetails(tune);
+        }
+        tunes[tune.tunepalId] = tune;
+      }
+      return add(tunes.values.toList());
     } finally {
       db.close();
     }
   }
 
-  static Tune _original(Row row, Map<int, String> sourceNames) {
-    String text(String column) =>
-        row.containsKey(column) ? '${row[column] ?? ''}' : '';
-    final read = tuneFromAbc(
-      text('notation').replaceAll(RegExp(r'\r\n?'), '\n'),
-      tunepalId: text('tunepalid').isEmpty ? null : text('tunepalid'),
-    );
+  static Tune _original(Row row, Map<int, String> sourceNames, TuneLibrary library) {
+    String text(String column) => switch (row[column]) {
+      final List<int> bytes => utf8.decode(bytes, allowMalformed: true),
+      _ => '',
+    };
+    final id = text('tunepalid'), title = text('title');
+    var notation = text('notation').replaceAll(RegExp(r'\r\n?'), '\n');
+    if (notation.trim().isEmpty) {
+      // At least keep the name if there's no music to be found
+      notation = library.find(id)?.notation ?? 'X:1\nT:$title\nK:C\n';
+    }
+    final read = tuneFromAbc(notation, tunepalId: id.isEmpty ? null : id);
     return Tune(
       tunepalId: read.tunepalId,
-      title: text('title').isEmpty ? read.title : text('title'),
+      title: title.isEmpty ? read.title : title,
       altTitle: text('alt_title'),
       type: text('tune_type').isEmpty ? read.type : text('tune_type'),
       key: text('key_sig').isEmpty ? read.key : text('key_sig'),
       meter: read.meter,
-      source: sourceNames[row['source']] ?? '',
+      source: sourceNames[int.tryParse(text('source'))] ?? '',
       notation: read.notation,
-      starred: (int.tryParse(text('starred')) ?? 0) != 0,
+      starred: (num.tryParse(text('starred')) ?? 0) != 0,
     );
   }
 }

@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:tunepal/core/abc.dart';
 import 'package:tunepal/core/library.dart';
 import 'package:tunepal/core/my_tunes.dart';
+import 'package:tunepal/core/original_settings.dart';
 import 'package:tunepal/core/sharing.dart';
 import 'package:tunepal/core/tune.dart';
 
@@ -146,13 +147,118 @@ void main() {
       final original = sqlite3.open(path, mode: OpenMode.readOnly);
       final expected = original.select('SELECT title, tunepalid, source FROM tuneindex ORDER BY id DESC');
       mine.removeAll();
-      final count = mine.importOriginal(path, library.sourceNames);
+      final count = mine.importOriginal(path, library);
       expect(count, expected.map((row) => row['tunepalid']).toSet().length);
       expect(mine.tunes.first.title, expected.first['title']);
       expect(mine.tunes.where((t) => t.source.isNotEmpty), isNotEmpty);
-      expect(mine.importOriginal(path, library.sourceNames), 0);
+      expect(mine.importOriginal(path, library), 0);
       original.close();
       expect(File('$path-wal').existsSync(), isFalse);
+    });
+
+    group('from the original app', () {
+      late TuneLibrary library;
+      late Directory folder;
+      late String path;
+      setUpAll(() async => library = await TuneLibrary.openFile('assets/data/tunes.db'));
+      setUp(() async {
+        mine.removeAll();
+        folder = await Directory.systemTemp.createTemp('tunepal');
+        path = '${folder.path}/itunepal.sqlite';
+      });
+      tearDown(() => folder.delete(recursive: true));
+
+      Database original() => sqlite3.open(path)
+        ..execute('''CREATE TABLE tuneindex (id INTEGER PRIMARY KEY, title VARCHAR, alt_title VARCHAR,
+            notation VARCHAR, source INTEGER, x INTEGER, tunepalid varchar)''');
+      void insert(Database db, String title, String? notation, String? id) => db.execute(
+        'INSERT INTO tuneindex (title, notation, source, tunepalid) VALUES (?, ?, 3, ?)',
+        [title, notation, id],
+      );
+
+      test('nothing is lost, even from odd rows', () async {
+        final known = library.searchTitles('banish misf').first;
+        final db = original();
+        insert(db, 'One', 'X:1\nT:One\nK:D\nDEF|', 'same');
+        insert(db, 'Other', 'X:1\nT:Other\nK:D\nABc|', 'same');
+        insert(db, 'Copy', 'X:1\nT:One\nK:D\nDEF|', 'same');
+        insert(db, 'No music', null, known.tunepalId);
+        insert(db, 'Name only', null, 'nowhere');
+        insert(db, 'No ID', 'X:1\nT:No ID\nK:D\nD|', null);
+        db.execute("INSERT INTO tuneindex (title, notation) VALUES (CAST(x'41ff42' AS TEXT), 'X:1' || char(10) || 'K:D' || char(10) || 'D|')");
+        db.close();
+        await mine.bringOver(path, library);
+        expect(titles().toSet(), {'A\uFFFDB', 'No ID', 'Name only', 'No music', 'Copy', 'Other'});
+        expect(mine.tunes.firstWhere((tune) => tune.title == 'No music').notation, contains('|'));
+        expect(mine.tunes.firstWhere((tune) => tune.title == 'Other').source, startsWith("O'Neill's"));
+        // Not again, if the player then removes them
+        mine.removeAll();
+        await mine.bringOver(path, library);
+        expect(mine.tunes, isEmpty);
+      });
+
+      test('works when the app was stopped partway through a change', () async {
+        for (final mode in ['WAL', 'DELETE']) {
+          final db = original()..execute('PRAGMA journal_mode = $mode');
+          insert(db, 'Kept', 'X:1\nT:Kept\nK:D\nDEF|', 'kept $mode');
+          db.execute('PRAGMA cache_size = 1');
+          db.execute('BEGIN');
+          for (var i = 0; i < 200; i++) {
+            insert(db, 'Half done', 'X:1\nT:Half done\nK:D\n${'DEF|' * 200}', 'half $mode $i');
+          }
+          expect(folder.listSync().length, greaterThan(1));
+          final before = {for (final file in folder.listSync().whereType<File>()) file.path: file.lengthSync()};
+          final fresh = MyTunes(sqlite3.openInMemory());
+          await fresh.bringOver(path, library);
+          expect(fresh.tunes.map((tune) => tune.title), ['Kept'], reason: mode);
+          expect({for (final file in folder.listSync().whereType<File>()) file.path: file.lengthSync()}, before);
+          db.execute('ROLLBACK');
+          db.close();
+          await folder.delete(recursive: true);
+          await folder.create();
+        }
+      });
+
+      test('is tried again after a failure', () async {
+        await File(path).writeAsString('not a database, but long enough to be read as one' * 20);
+        await mine.bringOver(path, library);
+        expect(mine.tunes, isEmpty);
+        await File(path).delete();
+        final db = original();
+        insert(db, 'Late', 'X:1\nT:Late\nK:D\nDEF|', 'late');
+        db.close();
+        await mine.bringOver(path, library);
+        expect(titles(), ['Late']);
+      });
+
+      test('the old collection goes, but only once the tunes are safe', () async {
+        List<String> files() => [for (final file in folder.listSync()) file.uri.pathSegments.last]..sort();
+        await File(path).writeAsString('not a database, but long enough to be read as one' * 20);
+        for (final name in ['tunepal.db', 'tunepal.db-journal', 'other.db']) {
+          await File('${folder.path}/$name').writeAsString(name);
+        }
+        await mine.bringOver(path, library);
+        await mine.removeOriginalCollection(folder.path);
+        expect(files(), ['itunepal.sqlite', 'other.db', 'tunepal.db', 'tunepal.db-journal']);
+
+        await File(path).delete();
+        final db = original();
+        insert(db, 'Mine', 'X:1\nT:Mine\nK:D\nDEF|', 'mine');
+        db.close();
+        await mine.bringOver(path, library);
+        await mine.removeOriginalCollection(folder.path);
+        expect(titles(), ['Mine']);
+        expect(files(), ['itunepal.sqlite', 'other.db']);
+      });
+
+      test('settings are kept', () {
+        final found = readOriginalSettings('''<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+          <map><string name="fundamental">0</string><string name="tunebooks">3,12</string>
+          <boolean name="vibrate" value="true" /></map>''');
+        expect((found.fundamental, found.books.join(',')), (0, '3,12'));
+        final all = readOriginalSettings('<map><int name="tunebooks" value="0" /></map>');
+        expect((all.fundamental, all.books.length), (null, 0));
+      });
     });
   });
 

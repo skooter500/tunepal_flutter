@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/library.dart';
 import 'core/my_tunes.dart';
+import 'core/original_settings.dart';
 import 'core/score.dart';
 import 'ui/logo.dart';
 import 'ui/shell.dart';
@@ -41,6 +42,7 @@ Future<Services> _load() async {
     ScoreEngraver.load(),
     SharedPreferences.getInstance(),
   ).wait;
+  await bringOverSettings(preferences);
   return Services(library, await MyTunes.open(library), engraver, loadSoundFont(), preferences);
 }
 

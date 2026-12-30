@@ -53,6 +53,16 @@ the iCloud backup. To back up now, and see whether it works:
 
     adb shell bmgr backupnow org.tunepal.next
 
+## Updating the original Android app
+
+Normal builds are a separate app, `org.tunepal.next`. This builds an update to the
+released one, `org.tunepal`, which brings over My Tunes, the instrument's key and
+the chosen tune books. The build number has to be above the released app's:
+
+    flutter build appbundle --build-number 71 --build-name 2.0.0 --android-project-arg=released=true
+
+It's signed with the debug key until a release signing config is added.
+
 ## Tests
 
     flutter test

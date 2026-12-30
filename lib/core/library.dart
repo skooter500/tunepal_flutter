@@ -229,6 +229,12 @@ class TuneLibrary {
           source: tune.source,
         ).withDetails(tune);
 
+  /// The tune with [tunepalId], if it's in the collection.
+  Tune? find(String tunepalId) {
+    final row = _db.select('SELECT $_columns WHERE tunepal_id = ? LIMIT 1', [tunepalId]).firstOrNull;
+    return row == null ? null : withNotation(_tune(row));
+  }
+
   Tune tune(int id) =>
       _tune(_db.select('SELECT $_columns WHERE tunes.id = ?', [id]).first);
 

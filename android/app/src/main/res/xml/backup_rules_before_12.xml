@@ -4,4 +4,6 @@
     <include domain="file" path="my_tunes.db" />
     <include domain="file" path="my_tunes.db-journal" />
     <include domain="sharedpref" path="FlutterSharedPreferences.xml" />
+    <include domain="database" path="itunepal.sqlite" />
+    <include domain="sharedpref" path="org.tunepal_preferences.xml" />
 </full-backup-content>

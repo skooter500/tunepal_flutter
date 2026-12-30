@@ -1,4 +1,4 @@
-package org.tunepal.tunepal
+package org.tunepal
 
 import android.Manifest
 import android.content.Intent
@@ -11,7 +11,8 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+// Named as in the original app, as home screen icons are lost if an update changes it
+class Tunepal : FlutterActivity() {
     private val microphoneRequest = 1
     private var pending: MethodChannel.Result? = null
 

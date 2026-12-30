@@ -15,8 +15,11 @@ android {
     }
 
     defaultConfig {
-        // Different from the released app (org.tunepal), so that both can be installed
-        applicationId = "org.tunepal.next"
+        // Different from the released app, so that both can be installed. To build an
+        // update to that one, use --android-project-arg=released=true
+        val released = project.hasProperty("released")
+        applicationId = if (released) "org.tunepal" else "org.tunepal.next"
+        manifestPlaceholders["label"] = if (released) "Tunepal" else "Tunepal Next"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
