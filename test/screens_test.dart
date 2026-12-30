@@ -13,6 +13,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:tunepal/core/abc.dart';
 import 'package:tunepal/core/my_tunes.dart';
 import 'package:tunepal/core/score.dart';
+import 'package:tunepal/ui/book_filter.dart';
 import 'package:tunepal/ui/import_page.dart';
 import 'package:tunepal/ui/shell.dart';
 import 'package:tunepal/main.dart';
@@ -193,17 +194,50 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('My Tunes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Star').first);
-    await tester.pump();
-    expect(services.myTunes.tunes.first.starred, isTrue);
+    await tester.tap(find.byTooltip('Star').last);
+    await tester.pumpAndSettle();
+    expect(services.myTunes.tunes.first.title, startsWith('My '));
+    expect(find.byTooltip('Remove star'), findsOneWidget);
     await capture(tester, 'phone-mytunes');
 
-    await tester.tap(find.byTooltip('Remove').at(1));
+    await tester.tap(find.byTooltip('Remove').at(2));
     await tester.pumpAndSettle();
     expect(services.myTunes.tunes.map((t) => t.title), isNot(contains('Third')));
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
-    expect(services.myTunes.tunes[1].title, 'Third');
+    expect(services.myTunes.tunes[2].title, 'Third');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('searches only the chosen tune books, and remembers them', (tester) async {
+    addTearDown(() => services.preferences.remove('books'));
+    await start(tester, const Size(390, 780));
+    await capture(tester, 'phone-find');
+    await tester.enterText(find.byType(TextField), 'banish misf');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('thesession.org'), findsWidgets);
+
+    await tester.tap(find.text('All books'));
+    await tester.pumpAndSettle();
+    final book = find.text("O'Neill's 1001");
+    await tester.scrollUntilVisible(book, 300, scrollable: find.byType(Scrollable).hitTestable().last);
+    await tester.pumpAndSettle();
+    await tester.tap(book);
+    await tester.pumpAndSettle();
+    await capture(tester, 'phone-filter');
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('thesession.org'), findsNothing);
+    expect(find.text('Banish misfortune'), findsOneWidget);
+    await capture(tester, 'phone-filtered');
+    expect(savedBooks(services), {3});
+
+    await tester.enterText(find.byType(TextField), 'zzz');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Search all tune books'));
+    await tester.pumpAndSettle();
+    expect(find.text('All books'), findsOneWidget);
+    expect(savedBooks(services), isEmpty);
     expect(tester.takeException(), isNull);
   });
 

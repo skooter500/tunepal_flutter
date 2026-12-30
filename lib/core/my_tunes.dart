@@ -45,6 +45,9 @@ class MyTunes extends ChangeNotifier {
 
   final Database _db;
   var _tunes = <Tune>[];
+
+  /// Starred ones first. They keep their place among the rest, for when the star
+  /// is taken off.
   List<Tune> get tunes => List.unmodifiable(_tunes);
 
   var _sets = <TuneSet>[];
@@ -73,7 +76,7 @@ class MyTunes extends ChangeNotifier {
 
   void _load() {
     _tunes = [
-      for (final row in _db.select('SELECT * FROM my_tunes ORDER BY position'))
+      for (final row in _db.select('SELECT * FROM my_tunes ORDER BY starred DESC, position'))
         _read(row, savedId: row['id'] as int, starred: row['starred'] != 0),
     ];
     final setTunes = <int, List<Tune>>{};
@@ -187,31 +190,34 @@ class MyTunes extends ChangeNotifier {
 
   /// Removes a tune, and returns the position to [add] it back at.
   int remove(Tune tune) {
-    final position = _tunes.indexWhere((other) => other.tunepalId == tune.tunepalId);
-    if (position < 0) return 0;
-    final order = [..._tunes]..removeAt(position);
-    _change(() {
-      _db.execute('DELETE FROM my_tunes WHERE tunepal_id = ?', [tune.tunepalId]);
-      _number(order);
-    });
-    return position;
+    final row = _db.select('SELECT position FROM my_tunes WHERE tunepal_id = ?', [tune.tunepalId]).firstOrNull;
+    if (row == null) return 0;
+    _change(() => _db.execute('DELETE FROM my_tunes WHERE tunepal_id = ?', [tune.tunepalId]));
+    return row.columnAt(0) as int;
   }
 
   void removeAll() => _change(() => _db.execute('DELETE FROM my_tunes'));
 
-  /// Moves the tune at [from] so that it ends up at [to].
+  /// Moves the tune at [from] so that it ends up at [to], or as near as it can
+  /// get with the starred tunes staying first.
   void move(int from, int to) {
-    final order = [..._tunes];
-    order.insert(to, order.removeAt(from));
-    _change(() => _number(order));
-  }
-
-  void _number(List<Tune> order) {
-    final statement = _db.prepare('UPDATE my_tunes SET position = ? WHERE id = ?');
-    for (final (i, tune) in order.indexed) {
-      statement.execute([i, tune.savedId]);
-    }
-    statement.close();
+    final tune = _tunes[from];
+    final group = [for (final other in _tunes) if (other.starred == tune.starred) other];
+    final first = _tunes.indexOf(group.first);
+    group.insert((to - first).clamp(0, group.length - 1), group.removeAt(from - first));
+    _change(() {
+      // Shares out the same positions, so the other tunes keep theirs
+      final positions = [
+        for (final row in _db.select(
+          'SELECT position FROM my_tunes WHERE starred = ? ORDER BY position',
+          [tune.starred ? 1 : 0],
+        ))
+          row.columnAt(0) as int,
+      ];
+      for (final (i, other) in group.indexed) {
+        _db.execute('UPDATE my_tunes SET position = ? WHERE id = ?', [positions[i], other.savedId]);
+      }
+    });
   }
 
   TuneSet? findSet(int id) => _sets.where((set) => set.id == id).firstOrNull;

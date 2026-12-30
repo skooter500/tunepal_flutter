@@ -44,6 +44,15 @@ with the C++ desktop workload.
 `assets/data/tunes.db` holds the tune collection. `tool/build_database.py` makes it
 from the original project's database.
 
+## Backup
+
+On Android, My Tunes, sets and settings are in the phone's backup to the player's
+Google account. `android/app/src/main/res/xml/backup_rules.xml` lists what goes in,
+so add any new file of the player's there. Google allows 25 MB. On iOS they are in
+the iCloud backup. To back up now, and see whether it works:
+
+    adb shell bmgr backupnow org.tunepal.next
+
 ## Tests
 
     flutter test
@@ -57,7 +66,7 @@ screens, set `SCREENSHOTS` to a folder that exists.
 
 ## Regenerating the SoundFont
 
-`assets/sounds/tunepal.sf2` holds seven instruments cut from FluidR3 GM
+`assets/sounds/tunepal.sf2` holds eight instruments cut from FluidR3 GM
 (in Debian and Ubuntu's `fluid-soundfont-gm` package), and a tin whistle that
 `tool/tin_whistle.py` makes from scratch, modelled on recordings of D whistles.
 It needs NumPy:

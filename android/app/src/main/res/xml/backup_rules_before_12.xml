@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- As backup_rules.xml, for Android 11 and earlier. -->
+<full-backup-content>
+    <include domain="file" path="my_tunes.db" />
+    <include domain="file" path="my_tunes.db-journal" />
+    <include domain="sharedpref" path="FlutterSharedPreferences.xml" />
+</full-backup-content>

@@ -98,12 +98,32 @@ void main() {
 
     test('puts a removed tune back in its place with its star', () {
       mine.setStarred(mine.tunes[1], true);
-      final removed = mine.tunes[1];
-      final position = mine.remove(removed);
-      expect(titles(), ['A', 'C', 'D']);
-      mine.add([removed], position: position);
-      expect(titles(), ['A', 'B', 'C', 'D']);
-      expect(mine.tunes[1].starred, isTrue);
+      expect(titles(), ['B', 'A', 'C', 'D']);
+      for (final title in ['B', 'C']) {
+        final removed = mine.tunes.firstWhere((tune) => tune.title == title);
+        final position = mine.remove(removed);
+        expect(titles(), isNot(contains(title)));
+        mine.add([removed], position: position);
+        expect(titles(), ['B', 'A', 'C', 'D']);
+      }
+      expect(mine.tunes.first.starred, isTrue);
+    });
+
+    test('keeps starred tunes first, and puts them back without a star', () {
+      mine.setStarred(mine.tunes[3], true);
+      mine.setStarred(mine.tunes[2], true);
+      expect(titles(), ['B', 'D', 'A', 'C']);
+      mine.add([tune('E')]);
+      expect(titles(), ['B', 'D', 'E', 'A', 'C']);
+      // Only as far as the other starred ones, and the other way round
+      mine.move(0, 4);
+      expect(titles(), ['D', 'B', 'E', 'A', 'C']);
+      mine.move(4, 0);
+      expect(titles(), ['D', 'B', 'C', 'E', 'A']);
+      mine.move(0, 1);
+      mine.setStarred(mine.tunes[0], false);
+      mine.setStarred(mine.tunes[0], false);
+      expect(titles(), ['C', 'E', 'B', 'A', 'D']);
     });
 
     test('edits in place', () {

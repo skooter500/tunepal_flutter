@@ -23,8 +23,8 @@ class _ShellState extends State<Shell> {
 
   static const _tabs = [
     (label: 'Find', icon: Icons.search, selected: Icons.search),
-    (label: 'Tune Books', icon: Icons.menu_book_outlined, selected: Icons.menu_book),
     (label: 'My Tunes', icon: Icons.bookmarks_outlined, selected: Icons.bookmarks),
+    (label: 'Tune Books', icon: Icons.menu_book_outlined, selected: Icons.menu_book),
   ];
 
   @override
@@ -49,8 +49,8 @@ class _ShellState extends State<Shell> {
       index: _tab,
       children: [
         HomePage(services: widget.services, active: _tab == 0),
-        BooksPage(services: widget.services),
         _Saved(services: widget.services),
+        BooksPage(services: widget.services),
       ],
     );
     return Scaffold(

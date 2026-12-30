@@ -11,6 +11,7 @@ import '../core/microphone.dart';
 import '../core/native.dart' as native;
 import '../core/tune.dart';
 import '../main.dart';
+import 'book_filter.dart';
 import 'choice.dart';
 import 'logo.dart';
 import 'tune_page.dart';
@@ -49,6 +50,9 @@ class _HomePageState extends State<HomePage> {
 
   late var _fundamental = widget.services.preferences.getInt('fundamental') ?? 3;
   var _rhythm = Rhythm.any;
+
+  /// Ids of the tune books to search, or empty for all.
+  late var _books = savedBooks(widget.services);
 
   @override
   void didUpdateWidget(HomePage old) {
@@ -162,6 +166,7 @@ class _HomePageState extends State<HomePage> {
         samples,
         fundamental: _fundamental,
         rhythm: _rhythm,
+        books: _books,
       );
       if (!mounted) return;
       if (result.notes.isEmpty) {
@@ -183,7 +188,7 @@ class _HomePageState extends State<HomePage> {
     _notes = _recording = null;
     _tunes = text.trim().isEmpty
         ? null
-        : widget.services.library.searchTitles(text, rhythm: _rhythm);
+        : widget.services.library.searchTitles(text, rhythm: _rhythm, books: _books);
   });
 
   void _clear() {
@@ -193,6 +198,18 @@ class _HomePageState extends State<HomePage> {
 
   void _setRhythm(Rhythm rhythm) {
     setState(() => _rhythm = rhythm);
+    _searchAgain();
+  }
+
+  Future<void> _chooseBooks() async {
+    FocusScope.of(context).unfocus();
+    final books = await chooseBooks(context, widget.services, _books);
+    if (!mounted || setEquals(books, _books)) return;
+    setState(() => _books = books);
+    _searchAgain();
+  }
+
+  void _searchAgain() {
     if (_recording case final recording?) {
       _searchPlayed(recording);
     } else {
@@ -275,6 +292,7 @@ class _HomePageState extends State<HomePage> {
           options: {for (final rhythm in Rhythm.values) rhythm: rhythm.label},
           onSelected: _setRhythm,
         ),
+        BookFilterChip(library: widget.services.library, books: _books, onPressed: _chooseBooks),
         Choice(
           label: 'Instrument in ${fundamentals[_fundamental]}',
           tooltip: 'Key of your instrument',
@@ -347,9 +365,24 @@ class _HomePageState extends State<HomePage> {
     final theme = Theme.of(context);
     if (tunes.isEmpty) {
       return Center(
-        child: Text(
-          _rhythm == Rhythm.any ? 'No tunes found' : 'No tunes found in ${_rhythm.label.toLowerCase()}',
-          style: theme.textTheme.titleMedium,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _rhythm == Rhythm.any ? 'No tunes found' : 'No tunes found in ${_rhythm.label.toLowerCase()}',
+              style: theme.textTheme.titleMedium,
+            ),
+            // The filter is remembered, so it's easy to forget
+            if (_books.isNotEmpty)
+              TextButton(
+                onPressed: () {
+                  saveBooks(widget.services, const {});
+                  setState(() => _books = const {});
+                  _searchAgain();
+                },
+                child: const Text('Search all tune books'),
+              ),
+          ],
         ),
       );
     }

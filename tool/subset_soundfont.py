@@ -13,7 +13,7 @@ import numpy as np
 
 import tin_whistle
 
-PROGRAMS = [73, 40, 21, 105, 46, 109, 25]  # as in lib/core/instruments.dart
+PROGRAMS = [0, 73, 40, 21, 105, 46, 109, 25]  # as in lib/core/instruments.dart
 WHISTLE = 78
 
 GEN_INSTRUMENT, GEN_SAMPLE = 41, 53

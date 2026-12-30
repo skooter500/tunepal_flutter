@@ -34,6 +34,10 @@ void main() {
 
     final jigs = await library.searchPlayed(clip, fundamental: 3, rhythm: Rhythm.jigs);
     expect(jigs.tunes.first.title, 'Banish Misfortune');
+    final oneills = library.books.firstWhere((book) => book.name.startsWith("O'Neill's"));
+    final inBook = await library.searchPlayed(clip, fundamental: 3, books: {oneills.id});
+    expect(inBook.tunes, hasLength(100));
+    expect(inBook.tunes.map((t) => t.source).toSet(), {oneills.name});
     final waltzes = await library.searchPlayed(clip, fundamental: 3, rhythm: Rhythm.waltzes);
     expect(waltzes.tunes.map((t) => t.title), isNot(contains('Banish Misfortune')));
   });
@@ -83,6 +87,11 @@ void main() {
     expect(cooleys, isNotEmpty);
     expect(library.searchTitles('cooleys').map((t) => t.id), cooleys);
     expect(library.searchTitles('cooley’s').map((t) => t.id), cooleys);
+    final all = library.searchTitles('banish misf');
+    final books = {for (final book in library.books.where((book) => book.count > 1000)) book.id: book.name};
+    final found = library.searchTitles('banish misf', books: books.keys.toSet());
+    expect(found.length, inExclusiveRange(1, all.length));
+    expect(found.map((t) => t.id), all.where((t) => books.containsValue(t.source)).map((t) => t.id));
     expect(library.searchTitles('  '), isEmpty);
     expect(library.searchTitles("'"), isEmpty);
     expect(library.searchTitles("'; DROP TABLE tunes"), isEmpty);

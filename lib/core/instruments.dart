@@ -1,6 +1,7 @@
 /// Playback instruments, by General MIDI program. tool/subset_soundfont.py puts
-/// these in the bundled SoundFont.
+/// these in the bundled SoundFont. The first is the default.
 const instruments = {
+  0: 'Piano',
   73: 'Flute',
   78: 'Whistle',
   40: 'Fiddle',

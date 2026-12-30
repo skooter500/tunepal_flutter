@@ -7,7 +7,7 @@ import '../main.dart';
 import 'choice.dart';
 import 'tune_page.dart';
 
-String _tunes(int count) {
+String tuneCount(int count) {
   final digits = '$count'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
   return count == 1 ? '1 tune' : '$digits tunes';
 }
@@ -30,7 +30,7 @@ class BooksPage extends StatelessWidget {
             itemCount: books.length,
             itemBuilder: (context, i) => ListTile(
               title: Text(books[i].name),
-              subtitle: Text(_tunes(books[i].count)),
+              subtitle: Text(tuneCount(books[i].count)),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
@@ -100,7 +100,7 @@ class _BookPageState extends State<BookPage> {
           children: [
             Text(widget.book.name, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium),
             Text(
-              _tunes(found?.ids.length ?? widget.book.count),
+              tuneCount(found?.ids.length ?? widget.book.count),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],

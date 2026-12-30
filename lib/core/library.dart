@@ -76,7 +76,9 @@ class TuneLibrary {
 
   /// Copies the bundled database out on first run and after updates.
   static Future<TuneLibrary> open() async {
-    final folder = await getApplicationSupportDirectory();
+    // iCloud backs up the support folder, and there's no need for it to have this.
+    // Android's backup has rules of its own, in backup_rules.xml
+    final folder = Platform.isIOS ? await getApplicationCacheDirectory() : await getApplicationSupportDirectory();
     await folder.create(recursive: true);
     final data = await rootBundle.load('assets/data/tunes.db');
     final file = File(p.join(folder.path, 'tunes.db'));
@@ -171,14 +173,16 @@ class TuneLibrary {
     match: match,
   );
 
-  /// Tunes with [query] in a title, those that start with it first.
-  List<Tune> searchTitles(String query, {Rhythm rhythm = Rhythm.any}) {
+  /// Tunes with [query] in a title, those that start with it first. [books] has
+  /// the ids of the tune books to look in, or none for all of them.
+  List<Tune> searchTitles(String query, {Rhythm rhythm = Rhythm.any, Set<int> books = const {}}) {
     final folded = foldTitle(query.trim());
     if (folded.isEmpty) return const [];
     final rows = _db.select(
       '''
       SELECT $_columns
       WHERE instr(folded, ?1) > 0 AND (?2 = 0 OR meter_group = ?2)
+        ${books.isEmpty ? '' : 'AND source IN (${books.join(', ')})'}
       ORDER BY instr(folded, ?1) > 1, folded, tunes.id LIMIT 200''',
       [folded, rhythm.index],
     );
@@ -228,17 +232,18 @@ class TuneLibrary {
   Tune tune(int id) =>
       _tune(_db.select('SELECT $_columns WHERE tunes.id = ?', [id]).first);
 
-  /// Finds the tunes closest to a recording.
+  /// Finds the tunes closest to a recording, in [books] as for [searchTitles].
   Future<({String notes, List<Tune> tunes})> searchPlayed(
     Float32List samples, {
     required int fundamental,
     Rhythm rhythm = Rhythm.any,
+    Set<int> books = const {},
   }) async {
     final address = _index.address;
-    final meter = rhythm.index;
+    final meter = rhythm.index, sources = books.toList();
     final (notes, matches) = await Isolate.run(() {
       final notes = transcribe(samples, fundamental);
-      return (notes, SearchIndex(address).search(notes, meter: meter));
+      return (notes, SearchIndex(address).search(notes, sources: sources, meter: meter));
     });
     final length = notes.length.clamp(1, 200);
     final statement = _db.prepare('SELECT $_columns WHERE tunes.id = ?');
