@@ -239,7 +239,17 @@ void main() {
     await tester.pumpAndSettle();
     final set = services.myTunes.sets.single;
     expect(set.tunes, hasLength(2));
+    expect(find.text('3× each'), findsOneWidget);
+    await tester.tap(find.text('3× each'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Each tune 2 times'));
+    await tester.pumpAndSettle();
+    expect(find.text('2× each'), findsOneWidget);
     await capture(tester, 'phone-set');
+    // Without a SoundFont there's no sound to play
+    await tester.tap(find.byTooltip('Play'));
+    await waitFor(tester, find.text('Couldn\'t make the sound for this set.'));
+    expect(find.byTooltip('Play'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Remove').first);
     await tester.pumpAndSettle();

@@ -48,10 +48,10 @@ TP_API char *tp_js_eval(tp_js *js, const char *code, int32_t length, const char 
 
 // --- Synth ---
 // events holds (seconds, duration, midi pitch, program) per note. Renders
-// stereo floats covering seconds plus tail. Returns the frame count, or -1.
+// stereo 16-bit samples covering seconds plus tail. Returns the frame count, or -1.
 TP_API int32_t tp_synth_render(const uint8_t *sf2, int32_t sf2_length,
                                const float *events, int32_t event_count,
-                               float seconds, float tail, int32_t rate, float **out);
+                               float seconds, float tail, int32_t rate, int16_t **out);
 
 // --- Audio devices. Return 0 on success, else a miniaudio error code. ---
 TP_API int32_t tp_record_start(float seconds);
@@ -61,12 +61,17 @@ TP_API int32_t tp_record_poll(float *level, int32_t *music);
 TP_API void tp_record_stop(void);
 TP_API int32_t tp_record_read(float *out, int32_t capacity);
 
-// Takes ownership of pcm, from tp_synth_render. The frames after loop_frames are
-// the ringing tail, which is mixed into the start of every pass but the first.
-TP_API int32_t tp_play_start(float *pcm, int32_t frames, int32_t loop_frames,
-                             int32_t rate, int32_t start_frame);
-TP_API int32_t tp_play_pause(int32_t paused);
+// Takes ownership of each pcm, from tp_synth_render, and plays them one after
+// another, each repeats times. With repeats 0 the first loops forever. The frames
+// after loop_frames are the ringing tail, mixed into whatever comes next.
+TP_API int32_t tp_play_load(int16_t **pcm, const int32_t *frames, const int32_t *loop_frames,
+                            int32_t count, int32_t repeats, int32_t start_frame);
+TP_API int32_t tp_play_start(int32_t rate);
+// Frames since the beginning of everything, repeats included, or since the start
+// of the loop. It stops rising at the end.
 TP_API int32_t tp_play_position(void);
+// What the audio device calls for more sound. For tests.
+TP_API void tp_play_mix(float *out, int32_t frames);
 TP_API void tp_play_stop(void);
 TP_API const char *tp_audio_error(int32_t code);
 

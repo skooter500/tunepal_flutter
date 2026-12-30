@@ -1,11 +1,19 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/instruments.dart';
 import '../core/library.dart';
+import '../core/microphone.dart';
 import '../core/my_tunes.dart';
+import '../core/native.dart' as native;
+import '../core/set_player.dart';
 import '../core/sharing.dart';
 import '../core/tune.dart';
 import '../main.dart';
 import 'actions.dart';
+import 'player_bar.dart';
 import 'tune_page.dart';
 
 String _tunes(int count) => count == 1 ? '1 tune' : '$count tunes';
@@ -183,10 +191,236 @@ class SetsPage extends StatelessWidget {
 }
 
 /// The tunes in one set, in playing order.
-class SetPage extends StatelessWidget {
+class SetPage extends StatefulWidget {
   const SetPage({super.key, required this.services, required this.id});
   final Services services;
   final int id;
+
+  @override
+  State<SetPage> createState() => _SetPageState();
+}
+
+class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
+  Services get services => widget.services;
+  int get id => widget.id;
+
+  late final _sounds = SetSounds(services.engraver);
+  late var _program = services.preferences.getInt('program') ?? instruments.keys.first;
+  late var _repeats = services.preferences.getInt('setRepeats') ?? 3;
+  var _speed = 1.0;
+  var _playing = false;
+  var _preparing = false;
+  // Rises with each change, so that a slow result can tell it's stale
+  var _request = 0;
+  Timer? _ticker;
+
+  // Which tunes these are for, and which of them can play
+  List<Tune> _planned = const [];
+  List<int> _parts = const [];
+  var _timeline = const SetTimeline([], 1);
+  SetPlace _place = setStart;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    services.myTunes.addListener(_tunesChanged);
+  }
+
+  @override
+  void dispose() {
+    services.myTunes.removeListener(_tunesChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    _request++;
+    _ticker?.cancel();
+    native.playStop();
+    keepAwake(false);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && (_playing || _preparing)) _pause();
+  }
+
+  // A different set of tunes starts again from the top
+  void _tunesChanged() {
+    if (_planned.isEmpty) return;
+    final tunes = services.myTunes.findSet(id)?.tunes ?? const [];
+    if (listEquals(
+      [for (final tune in tunes) tune.notation],
+      [for (final tune in _planned) tune.notation],
+    )) {
+      return;
+    }
+    // Only this page's playing: a tune's page may be in front, with its own
+    if (_playing || _preparing) _pause();
+    setState(() {
+      _planned = const [];
+      _parts = const [];
+      _timeline = const SetTimeline([], 1);
+      _place = setStart;
+    });
+  }
+
+  void _say(String message) => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _play() async {
+    final set = services.myTunes.findSet(id);
+    if (set == null || set.tunes.isEmpty) return;
+    final request = ++_request;
+    final first = _planned.isEmpty;
+    _planned = set.tunes;
+    setState(() => _preparing = true);
+    final soundFont = await services.soundFont;
+    final sounds = await _sounds.make(set.tunes, soundFont, _speed, _program);
+    await preparePlayback();
+    final made = [for (final sound in sounds) ?sound];
+    if (!mounted || request != _request) {
+      made.forEach(native.discardAudio);
+      return;
+    }
+    if (made.isEmpty) {
+      setState(() => _preparing = _playing = false);
+      _say('Couldn\'t make the sound for this set.');
+      return;
+    }
+    final silent = [
+      for (final (i, sound) in sounds.indexed)
+        if (sound == null) set.tunes[i].title,
+    ];
+    if (silent.isNotEmpty && first) _say('Skipping ${silent.join(', ')}, which can\'t be played');
+    _parts = [
+      for (final (i, sound) in sounds.indexed)
+        if (sound != null) i,
+    ];
+    _timeline = SetTimeline([for (final sound in made) sound.loopFrames], _repeats);
+    final error = native.playStart(made, repeats: _repeats, startFrame: _timeline.frameOf(_place));
+    if (error != 0) {
+      setState(() => _preparing = _playing = false);
+      _say('Couldn\'t play: ${native.audioError(error)}');
+      return;
+    }
+    keepAwake(true);
+    _ticker?.cancel();
+    _ticker = Timer.periodic(const Duration(milliseconds: 100), (_) => _tick());
+    setState(() {
+      _preparing = false;
+      _playing = true;
+    });
+  }
+
+  void _tick() {
+    final frame = native.playPosition();
+    if (frame < _timeline.total) {
+      setState(() => _place = _timeline.placeAt(frame));
+      return;
+    }
+    // Let the last note ring
+    _ticker?.cancel();
+    _ticker = Timer(const Duration(seconds: 1), () {
+      _pause();
+      setState(() => _place = setStart);
+    });
+  }
+
+  void _pause() {
+    _request++;
+    _ticker?.cancel();
+    native.playStop();
+    keepAwake(false);
+    setState(() => _playing = _preparing = false);
+  }
+
+  void _restartIfPlaying() {
+    if (_playing || _preparing) _play();
+  }
+
+  void _skipTo(int part) {
+    setState(() => _place = (part: part, pass: 0, through: 0));
+    _restartIfPlaying();
+  }
+
+  // The tune's page has a player of its own
+  void _push(Widget page) {
+    if (_playing || _preparing) _pause();
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+  }
+
+  double get _progress {
+    final total = _timeline.total;
+    return total == 0 ? 0 : _timeline.frameOf(_place) / total;
+  }
+
+  Widget _player(TuneSet set) => PlayerBar(
+    progress: _progress,
+    playing: _playing || _preparing,
+    onPlay: _play,
+    onPause: _pause,
+    speed: _speed,
+    onSpeed: (speed) => setState(() => _speed = speed),
+    onSpeedChosen: _restartIfPlaying,
+    program: _program,
+    onProgram: (program) {
+      setState(() => _program = program);
+      services.preferences.setInt('program', program);
+      _restartIfPlaying();
+    },
+    top: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _preparing
+                  ? 'Getting ready…'
+                  : _parts.isEmpty
+                  ? ''
+                  : 'Time ${_place.pass + 1} of $_repeats',
+            ),
+          ),
+          IconButton(
+            tooltip: 'Previous tune',
+            onPressed: _parts.isEmpty || _preparing
+                ? null
+                // As music players do: back to the start, and then to the one before
+                : () => _skipTo(
+                    _place.part > 0 && _place.pass == 0 && _place.through < 0.1 ? _place.part - 1 : _place.part,
+                  ),
+            icon: const Icon(Icons.skip_previous),
+          ),
+          IconButton(
+            tooltip: 'Next tune',
+            onPressed: _place.part + 1 >= _parts.length || _preparing ? null : () => _skipTo(_place.part + 1),
+            icon: const Icon(Icons.skip_next),
+          ),
+          PopupMenuButton<int>(
+            tooltip: 'Times to play each tune',
+            initialValue: _repeats,
+            onSelected: (repeats) {
+              setState(() {
+                _repeats = repeats;
+                if (_place.pass >= repeats) _place = (part: _place.part, pass: repeats - 1, through: _place.through);
+                _timeline = SetTimeline(_timeline.lengths, repeats);
+              });
+              services.preferences.setInt('setRepeats', repeats);
+              _restartIfPlaying();
+            },
+            itemBuilder: (_) => [
+              for (var n = 1; n <= 5; n++)
+                PopupMenuItem(value: n, child: Text(n == 1 ? 'Each tune once' : 'Each tune $n times')),
+            ],
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(children: [Text('$_repeats× each'), const Icon(Icons.arrow_drop_up)]),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Future<void> _rename(BuildContext context, TuneSet set) async {
     final name = await _askName(context, title: 'Rename set', initial: set.name);
@@ -293,22 +527,29 @@ class SetPage extends StatelessWidget {
                 ),
               ),
         floatingActionButton: FloatingActionButton.extended(
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => _PickPage(services: services, id: id)),
-          ),
+          onPressed: () => _push(_PickPage(services: services, id: id)),
           icon: const Icon(Icons.add),
           label: const Text('Add tunes'),
         ),
+        bottomNavigationBar: set.tunes.isEmpty ? null : _player(set),
       );
     },
   );
 
   Widget _row(BuildContext context, TuneSet set, int i) {
     final tune = set.tunes[i];
+    final current = _place.part < _parts.length && _parts[_place.part] == i;
     return ListTile(
       key: ValueKey(tune.tunepalId),
+      selected: current,
+      selectedTileColor: Theme.of(context).colorScheme.surfaceContainer,
       contentPadding: const EdgeInsets.only(left: 16, right: 8),
-      leading: Text('${i + 1}', style: Theme.of(context).textTheme.titleMedium),
+      leading: SizedBox(
+        width: 24,
+        child: current && _playing
+            ? const Icon(Icons.volume_up, semanticLabel: 'Playing')
+            : Text('${i + 1}', style: Theme.of(context).textTheme.titleMedium),
+      ),
       title: Text(tune.title),
       subtitle: tune.details.isEmpty ? null : Text(tune.details),
       trailing: Row(
@@ -329,9 +570,7 @@ class SetPage extends StatelessWidget {
             ),
         ],
       ),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => TunePage(services: services, tune: tune)),
-      ),
+      onTap: () => _push(TunePage(services: services, tune: tune)),
     );
   }
 }

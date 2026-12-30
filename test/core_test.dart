@@ -6,9 +6,11 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tunepal/core/abc.dart';
 import 'package:tunepal/core/library.dart';
 import 'package:tunepal/core/native.dart' as native;
 import 'package:tunepal/core/score.dart';
+import 'package:tunepal/core/set_player.dart';
 
 const _recording = 'test/data/banish_misfortune.mp3';
 
@@ -171,8 +173,8 @@ void main() {
 
   test('synth plays the right pitch', () {
     final plan = schedule([(start: 0, duration: 1, pitch: 69)], 1, 73);
-    final audio = native.synthesise(soundFont, plan.events, plan.seconds)!;
-    final pcm = Pointer<Float>.fromAddress(audio.address).asTypedList(audio.frames * 2);
+    final audio = native.synthesiseEvents(soundFont, plan.events, plan.seconds)!;
+    final pcm = Pointer<Int16>.fromAddress(audio.address).asTypedList(audio.frames * 2);
     // Of the notes nearby, A 440 should be by far the strongest
     double strength(double frequency) {
       var re = 0.0, im = 0.0;
@@ -188,5 +190,82 @@ void main() {
       expect(strength(440), greaterThan(5 * strength(other)));
     }
     native.discardAudio(audio);
+  });
+
+  group('a set', () {
+    const timeline = SetTimeline([100, 50], 3);
+
+    test('knows where each tune comes', () {
+      expect(timeline.total, 450);
+      expect(timeline.placeAt(0), setStart);
+      expect(timeline.placeAt(250), (part: 0, pass: 2, through: 0.5));
+      expect(timeline.placeAt(300), (part: 1, pass: 0, through: 0.0));
+      expect(timeline.placeAt(450), (part: 1, pass: 2, through: 1.0));
+      for (final frame in [0, 99, 100, 299, 300, 449]) {
+        expect(timeline.frameOf(timeline.placeAt(frame)), closeTo(frame, 1));
+      }
+      // Slower, and with fewer repeats
+      expect(const SetTimeline([200, 100], 3).frameOf((part: 1, pass: 0, through: 0.5)), 650);
+      expect(const SetTimeline([100, 50], 1).frameOf((part: 1, pass: 2, through: 0)), 100);
+    });
+
+    // How strong a pitch is in stereo sound, a half second from a time
+    double strength(Float32List pcm, double seconds, int pitch) {
+      final frequency = 440 * math.pow(2, (pitch - 69) / 12);
+      var re = 0.0, im = 0.0;
+      final from = (seconds * native.RenderedAudio.rate).round();
+      for (var i = from; i < from + native.RenderedAudio.rate ~/ 2; i++) {
+        final angle = 2 * math.pi * frequency * i / native.RenderedAudio.rate;
+        re += pcm[i * 2] * math.cos(angle);
+        im += pcm[i * 2] * math.sin(angle);
+      }
+      return math.sqrt(re * re + im * im);
+    }
+
+    test('plays each tune in turn, as many times as asked, and stops', () async {
+      // A second each of A and D, and one that can't play between them
+      final tunes = parseAbc(
+        'X:1\nT:One\nM:4/4\nL:1/4\nK:C\nA2|\n\nX:2\nT:Silent\nK:C\n|\n\nX:3\nT:Two\nM:4/4\nL:1/4\nK:C\nd2|\n',
+      );
+      final sounds = await SetSounds(ScoreEngraver(scripts)).make(tunes, soundFont, 1, 73);
+      expect(sounds.map((sound) => sound != null), [true, false, true]);
+      final made = [for (final sound in sounds) ?sound];
+      final lengths = [for (final sound in made) sound.loopFrames];
+      const rate = native.RenderedAudio.rate;
+      expect(lengths, everyElement(closeTo(rate, 2)));
+
+      expect(native.playLoad(made, repeats: 2), 0);
+      final pcm = native.playMix(rate * 7);
+      for (final (second, on, off) in [(0, 69, 74), (1, 69, 74), (2, 74, 69), (3, 74, 69)]) {
+        final at = second + 0.3;
+        expect(strength(pcm, at, on), greaterThan(5 * strength(pcm, at, off)), reason: 'second $second');
+      }
+      expect(native.playPosition(), SetTimeline(lengths, 2).total);
+      expect(pcm.sublist(rate * 2 * 6).every((sample) => sample.abs() < 0.001), isTrue);
+      expect(pcm.every((sample) => sample.abs() < 1), isTrue);
+      native.playStop();
+    });
+
+    test('carries on from the middle', () async {
+      final tunes = parseAbc('X:1\nT:One\nL:1/4\nK:C\nA2|\n\nX:2\nT:Two\nL:1/4\nK:C\nd2|\n');
+      final sounds = await SetSounds(ScoreEngraver(scripts)).make(tunes, soundFont, 1, 73);
+      final made = [for (final sound in sounds) sound!];
+      final start = SetTimeline([for (final sound in made) sound.loopFrames], 3).frameOf((part: 1, pass: 0, through: 0));
+      expect(native.playLoad(made, repeats: 3, startFrame: start), 0);
+      final pcm = native.playMix(native.RenderedAudio.rate);
+      expect(strength(pcm, 0.3, 74), greaterThan(5 * strength(pcm, 0.3, 69)));
+      expect(native.playPosition(), start + native.RenderedAudio.rate);
+      native.playStop();
+    });
+
+    test('of one tune can still loop forever', () {
+      final plan = schedule([(start: 0, duration: 1, pitch: 69)], 1, 73);
+      final audio = native.synthesiseEvents(soundFont, plan.events, plan.seconds)!;
+      expect(native.playLoad([audio]), 0);
+      final pcm = native.playMix(native.RenderedAudio.rate * 5);
+      expect(strength(pcm, 4.3, 69), greaterThan(100));
+      expect(native.playPosition(), lessThan(audio.loopFrames));
+      native.playStop();
+    });
   });
 }

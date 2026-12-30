@@ -32,6 +32,9 @@ import UIKit
             result(granted)
           }
         }
+      case "keepAwake":
+        UIApplication.shared.isIdleTimerDisabled = call.arguments as? Bool ?? false
+        result(nil)
       case "preparePlayback":
         try? session.setCategory(.playback, mode: .default)
         try? session.setActive(true)

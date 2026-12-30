@@ -239,6 +239,17 @@ class ScoreEngraver {
   return (events: events, seconds: end);
 }
 
+/// Makes the sound of [notes], away from the main isolate.
+Future<RenderedAudio?> synthesise(
+  Uint8List soundFont,
+  List<Note> notes,
+  double speed,
+  int program,
+) => Isolate.run(() {
+  final plan = schedule(notes, speed, program);
+  return synthesiseEvents(soundFont, plan.events, plan.seconds);
+});
+
 class _Style {
   const _Style({this.color, this.stroked = false, this.filled = true, this.strokeWidth = 0.7, this.anchor = 0, this.font = const ScoreFont(12, 'serif')});
   final int? color;

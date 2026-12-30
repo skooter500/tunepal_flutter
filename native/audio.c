@@ -130,75 +130,137 @@ int32_t tp_record_read(float *out, int32_t capacity)
 
 // --- Playback ---
 
+typedef struct
+{
+	int16_t *pcm;
+	ma_uint32 frames, loop;
+} play_part;
+
 static ma_device play_device;
 static int play_open = 0;
-static float *play_pcm = NULL;
-static ma_uint32 play_frames, play_loop;
-static ma_uint32 play_cursor; // atomic
-static int play_first_pass;
+static play_part *play_parts = NULL;
+static int play_count = 0;
+static int play_repeats;        // of each part, or 0 to loop the first forever
+static int play_index, play_pass;
+static ma_uint32 play_cursor;   // in the part
+static ma_uint32 play_position; // atomic: see tp_play_position
+static const int16_t *play_tail;
+static ma_uint32 play_tail_left;
+
+void tp_play_mix(float *out, int32_t frames)
+{
+	static const float SCALE = 1.0f / 32768;
+	ma_uint32 position = play_position;
+	for (int32_t i = 0; i < frames; i++)
+	{
+		float left = 0, right = 0;
+		if (play_tail_left > 0)
+		{
+			left = play_tail[0];
+			right = play_tail[1];
+			play_tail += 2;
+			play_tail_left--;
+		}
+		if (play_index < play_count)
+		{
+			const play_part *part = &play_parts[play_index];
+			left += part->pcm[play_cursor * 2];
+			right += part->pcm[play_cursor * 2 + 1];
+			position++;
+			if (++play_cursor >= part->loop)
+			{
+				// The end rings on over whatever comes next
+				play_tail = part->pcm + (size_t) part->loop * 2;
+				play_tail_left = part->frames - part->loop;
+				play_cursor = 0;
+				if (play_repeats == 0) position = 0;
+				else if (++play_pass >= play_repeats)
+				{
+					play_pass = 0;
+					play_index++;
+				}
+			}
+		}
+		out[i * 2] = left * SCALE;
+		out[i * 2 + 1] = right * SCALE;
+	}
+	ma_atomic_store_32(&play_position, position);
+}
 
 static void on_play(ma_device *device, void *output, const void *input, ma_uint32 frames)
 {
 	(void) device;
 	(void) input;
-	float *out = (float *) output;
-	ma_uint32 at = play_cursor;
-	for (ma_uint32 i = 0; i < frames; i++)
-	{
-		out[i * 2] = play_pcm[at * 2];
-		out[i * 2 + 1] = play_pcm[at * 2 + 1];
-		if (!play_first_pass && play_loop + at < play_frames)
-		{
-			out[i * 2] += play_pcm[(play_loop + at) * 2];
-			out[i * 2 + 1] += play_pcm[(play_loop + at) * 2 + 1];
-		}
-		if (++at >= play_loop)
-		{
-			at = 0;
-			play_first_pass = 0;
-		}
-	}
-	ma_atomic_store_32(&play_cursor, at);
+	tp_play_mix((float *) output, (int32_t) frames);
 }
 
 void tp_play_stop(void)
 {
 	if (play_open) ma_device_uninit(&play_device);
 	play_open = 0;
+	for (int i = 0; i < play_count; i++) free(play_parts[i].pcm);
+	free(play_parts);
+	play_parts = NULL;
+	play_count = 0;
+	play_tail_left = 0;
 }
 
-int32_t tp_play_start(float *pcm, int32_t frames, int32_t loop_frames,
-                      int32_t rate, int32_t start_frame)
+int32_t tp_play_load(int16_t **pcm, const int32_t *frames, const int32_t *loop_frames,
+                     int32_t count, int32_t repeats, int32_t start_frame)
 {
 	tp_play_stop();
-	free(play_pcm);
-	play_pcm = pcm;
-	if (loop_frames <= 0 || loop_frames > frames) return MA_INVALID_ARGS;
-	play_frames = (ma_uint32) frames;
-	play_loop = (ma_uint32) loop_frames;
-	play_cursor = start_frame > 0 && start_frame < loop_frames ? (ma_uint32) start_frame : 0;
-	play_first_pass = 1;
+	int valid = count > 0;
+	for (int i = 0; i < count; i++)
+		if (loop_frames[i] <= 0 || loop_frames[i] > frames[i]) valid = 0;
+	if (!valid)
+	{
+		for (int i = 0; i < count; i++) free(pcm[i]);
+		return MA_INVALID_ARGS;
+	}
+	play_parts = (play_part *) malloc(sizeof(play_part) * (size_t) count);
+	for (int i = 0; i < count; i++)
+	{
+		play_part part = {pcm[i], (ma_uint32) frames[i], (ma_uint32) loop_frames[i]};
+		play_parts[i] = part;
+	}
+	play_count = count;
+	play_repeats = repeats;
+	play_index = play_pass = 0;
 
+	ma_uint32 at = start_frame > 0 ? (ma_uint32) start_frame : 0;
+	if (repeats == 0) at %= play_parts[0].loop;
+	play_position = at;
+	while (repeats > 0 && play_index < count && at >= play_parts[play_index].loop)
+	{
+		at -= play_parts[play_index].loop;
+		if (++play_pass >= repeats)
+		{
+			play_pass = 0;
+			play_index++;
+		}
+	}
+	play_cursor = at;
+	return MA_SUCCESS;
+}
+
+int32_t tp_play_start(int32_t rate)
+{
 	ma_device_config config = ma_device_config_init(ma_device_type_playback);
 	config.playback.format = ma_format_f32;
 	config.playback.channels = 2;
 	config.sampleRate = (ma_uint32) rate;
 	config.dataCallback = on_play;
 	ma_result result = ma_device_init(audio_context(), &config, &play_device);
-	if (result != MA_SUCCESS) return result;
-	play_open = 1;
-	result = ma_device_start(&play_device);
+	if (result == MA_SUCCESS)
+	{
+		play_open = 1;
+		result = ma_device_start(&play_device);
+	}
 	if (result != MA_SUCCESS) tp_play_stop();
 	return result;
 }
 
-int32_t tp_play_pause(int32_t paused)
-{
-	if (!play_open) return MA_INVALID_OPERATION;
-	return paused ? ma_device_stop(&play_device) : ma_device_start(&play_device);
-}
-
-int32_t tp_play_position(void) { return (int32_t) ma_atomic_load_32(&play_cursor); }
+int32_t tp_play_position(void) { return (int32_t) ma_atomic_load_32(&play_position); }
 
 // --- Synth ---
 
@@ -219,7 +281,7 @@ static int by_frame(const void *a, const void *b)
 }
 
 int32_t tp_synth_render(const uint8_t *sf2, int32_t sf2_length, const float *events,
-                        int32_t event_count, float seconds, float tail, int32_t rate, float **out)
+                        int32_t event_count, float seconds, float tail, int32_t rate, int16_t **out)
 {
 	const int32_t frames = (int32_t) ((seconds + tail) * rate);
 	tsf *synth = tsf_load_memory(sf2, sf2_length);
@@ -266,12 +328,15 @@ int32_t tp_synth_render(const uint8_t *sf2, int32_t sf2_length, const float *eve
 	float peak = 0;
 	for (int32_t i = 0; i < frames * 2; i++)
 		if (fabsf(pcm[i]) > peak) peak = fabsf(pcm[i]);
-	// Headroom for the tail overlapping the start of the loop
-	if (peak > 0)
-		for (int32_t i = 0; i < frames * 2; i++) pcm[i] *= 0.7f / peak;
+	// Headroom for the tail overlapping the start of the loop. 16 bits, as a set
+	// can be several minutes long
+	const float gain = peak > 0 ? 0.7f * 32767 / peak : 0;
+	int16_t *packed = (int16_t *) malloc(sizeof(int16_t) * 2 * (size_t) frames);
+	for (int32_t i = 0; i < frames * 2; i++) packed[i] = (int16_t) lroundf(pcm[i] * gain);
+	free(pcm);
 
 	free(queue);
 	tsf_close(synth);
-	*out = pcm;
+	*out = packed;
 	return frames;
 }

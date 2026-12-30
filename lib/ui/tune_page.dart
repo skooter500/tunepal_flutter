@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -14,6 +13,7 @@ import '../core/tune.dart';
 import '../main.dart';
 import 'actions.dart';
 import 'edit_page.dart';
+import 'player_bar.dart';
 import 'score_view.dart';
 import 'sets_page.dart';
 
@@ -60,6 +60,7 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
     _request++;
     _ticker?.cancel();
     native.playStop();
+    keepAwake(false);
     super.dispose();
   }
 
@@ -118,24 +119,13 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
     }
   }
 
-  // Static, so that the isolate isn't sent this whole page
-  static Future<native.RenderedAudio?> _synthesise(
-    Uint8List soundFont,
-    List<Note> notes,
-    double speed,
-    int program,
-  ) => Isolate.run(() {
-    final plan = schedule(notes, speed, program);
-    return native.synthesise(soundFont, plan.events, plan.seconds);
-  });
-
   Future<void> _play() async {
     final score = _score;
     if (score == null) return;
     final request = ++_request;
     setState(() => _preparing = true);
     final soundFont = await widget.services.soundFont;
-    final audio = await _synthesise(soundFont, score.notes, _speed, _program);
+    final audio = await synthesise(soundFont, score.notes, _speed, _program);
     await preparePlayback();
     if (audio == null) {
       if (mounted) _failed('Couldn\'t make the sound for this tune.');
@@ -146,12 +136,13 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
       return;
     }
     // Speed and instrument changes carry on from the same place in the tune
-    final error = native.playStart(audio, (_progress * audio.loopFrames).floor());
+    final error = native.playStart([audio], startFrame: (_progress * audio.loopFrames).floor());
     if (error != 0) {
       _failed('Couldn\'t play: ${native.audioError(error)}');
       return;
     }
     _loopFrames = audio.loopFrames;
+    keepAwake(true);
     _ticker?.cancel();
     _ticker = Timer.periodic(const Duration(milliseconds: 100), (_) {
       setState(() => _progress = native.playPosition() / math.max(1, _loopFrames));
@@ -171,6 +162,7 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
     _request++;
     _ticker?.cancel();
     native.playStop();
+    keepAwake(false);
     setState(() => _playing = _preparing = false);
   }
 
@@ -241,7 +233,21 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
               color: paperColor,
               child: LayoutBuilder(builder: (context, constraints) => _sheet(constraints.maxWidth)),
             ),
-      bottomNavigationBar: _player(theme),
+      bottomNavigationBar: PlayerBar(
+        progress: _progress,
+        playing: _playing || _preparing,
+        onPlay: _score == null || _score!.notes.isEmpty ? null : _play,
+        onPause: _pause,
+        speed: _speed,
+        onSpeed: (speed) => setState(() => _speed = speed),
+        onSpeedChosen: _restartIfPlaying,
+        program: _program,
+        onProgram: (program) {
+          setState(() => _program = program);
+          widget.services.preferences.setInt('program', program);
+          _restartIfPlaying();
+        },
+      ),
     );
   }
 
@@ -279,66 +285,4 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
       ),
     );
   }
-
-  Widget _player(ThemeData theme) => Material(
-    color: theme.colorScheme.surfaceContainer,
-    child: SafeArea(
-      top: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          LinearProgressIndicator(value: _progress.clamp(0, 1), minHeight: 3),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            child: Row(
-              children: [
-                IconButton.filled(
-                  tooltip: _playing ? 'Pause' : 'Play',
-                  iconSize: 32,
-                  onPressed: _score == null || _score!.notes.isEmpty
-                      ? null
-                      : _playing || _preparing
-                      ? _pause
-                      : _play,
-                  icon: Icon(_playing || _preparing ? Icons.pause : Icons.play_arrow),
-                ),
-                Expanded(
-                  child: Slider(
-                    min: 0.5,
-                    max: 2,
-                    divisions: 15,
-                    value: _speed,
-                    label: 'Speed ${(_speed * 100).round()}%',
-                    semanticFormatterCallback: (value) => 'Speed ${(value * 100).round()}%',
-                    onChanged: (value) => setState(() => _speed = value),
-                    onChangeEnd: (_) => _restartIfPlaying(),
-                  ),
-                ),
-                SizedBox(width: 48, child: Text('${(_speed * 100).round()}%')),
-                PopupMenuButton<int>(
-                  tooltip: 'Instrument',
-                  initialValue: _program,
-                  onSelected: (program) {
-                    setState(() => _program = program);
-                    widget.services.preferences.setInt('program', program);
-                    _restartIfPlaying();
-                  },
-                  itemBuilder: (_) => [
-                    for (final MapEntry(:key, :value) in instruments.entries)
-                      PopupMenuItem(value: key, child: Text(value)),
-                  ],
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      children: [Text(instruments[_program] ?? ''), const Icon(Icons.arrow_drop_up)],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }

@@ -1,7 +1,7 @@
 # Tunepal (Flutter)
 
 One Tunepal app for Android, iOS, Windows, macOS and Linux. Play a tune or search
-by title, browse the tune books, see the score, hear it, and keep, edit and share tunes and sets in My Tunes.
+by title, browse the tune books, see the score, hear it, and keep, edit, play and share tunes and sets in My Tunes.
 Everything runs on the device.
 
 Android is the only version that has been run so far. The iOS, macOS, Windows and
@@ -32,6 +32,7 @@ with the C++ desktop workload.
 | `lib/core/sharing.dart` | Sharing, saving and opening ABC files |
 | `lib/core/score.dart` | Runs abc2svg and turns its output into shapes to draw |
 | `assets/js/ornaments.js` | How rolls, cuts and other ornaments are played |
+| `lib/core/set_player.dart` | Plays the tunes in a set one after another |
 | `lib/core/native.dart` | Bindings to the native library |
 | `native/core.cpp` | Transcription and search |
 | `native/transcriber/` | Turns a recording into notes, from the original apps |

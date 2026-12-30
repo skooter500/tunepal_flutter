@@ -15,3 +15,8 @@ Future<bool> requestMicrophone() async {
 Future<void> preparePlayback() async {
   if (Platform.isIOS) await _channel.invokeMethod<void>('preparePlayback');
 }
+
+/// Stops the screen turning off, which would stop the music, while playing.
+Future<void> keepAwake(bool awake) async {
+  if (Platform.isAndroid || Platform.isIOS) await _channel.invokeMethod<void>('keepAwake', awake);
+}

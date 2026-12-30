@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.core.content.IntentCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -71,7 +72,11 @@ class MainActivity : FlutterActivity() {
         listenForFiles(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "org.tunepal/audio")
             .setMethodCallHandler { call, result ->
-                if (call.method != "requestMicrophone") {
+                if (call.method == "keepAwake") {
+                    val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                    if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                    result.success(null)
+                } else if (call.method != "requestMicrophone") {
                     result.notImplemented()
                 } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     result.success(true)

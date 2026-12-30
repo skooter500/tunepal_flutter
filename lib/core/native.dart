@@ -88,7 +88,7 @@ external Pointer<Utf8> _jsEval(
     Float,
     Float,
     Int32,
-    Pointer<Pointer<Float>>,
+    Pointer<Pointer<Int16>>,
   )
 >(symbol: 'tp_synth_render')
 external int _synthRender(
@@ -99,7 +99,7 @@ external int _synthRender(
   double seconds,
   double tail,
   int rate,
-  Pointer<Pointer<Float>> out,
+  Pointer<Pointer<Int16>> out,
 );
 
 @Native<Int32 Function(Float)>(symbol: 'tp_record_start')
@@ -129,20 +129,33 @@ external void recordStop();
 @Native<Int32 Function(Pointer<Float>, Int32)>(symbol: 'tp_record_read')
 external int _recordRead(Pointer<Float> out, int capacity);
 
-@Native<Int32 Function(Pointer<Float>, Int32, Int32, Int32, Int32)>(
-  symbol: 'tp_play_start',
-)
-external int _playStart(
-  Pointer<Float> pcm,
-  int frames,
-  int loopFrames,
-  int rate,
+@Native<
+  Int32 Function(
+    Pointer<Pointer<Int16>>,
+    Pointer<Int32>,
+    Pointer<Int32>,
+    Int32,
+    Int32,
+    Int32,
+  )
+>(symbol: 'tp_play_load')
+external int _playLoad(
+  Pointer<Pointer<Int16>> pcm,
+  Pointer<Int32> frames,
+  Pointer<Int32> loopFrames,
+  int count,
+  int repeats,
   int startFrame,
 );
 
-@Native<Int32 Function(Int32)>(symbol: 'tp_play_pause')
-external int playPause(int paused);
+@Native<Int32 Function(Int32)>(symbol: 'tp_play_start')
+external int _playStart(int rate);
 
+@Native<Void Function(Pointer<Float>, Int32)>(symbol: 'tp_play_mix')
+external void _playMix(Pointer<Float> out, int frames);
+
+/// Frames since the beginning of everything, repeats included, or since the
+/// start of the loop. It stops rising at the end.
 @Native<Int32 Function()>(symbol: 'tp_play_position')
 external int playPosition();
 
@@ -276,14 +289,14 @@ class RenderedAudio {
 }
 
 /// Plays [notes], four numbers each: start, duration, pitch and program.
-RenderedAudio? synthesise(Uint8List soundFont, Float32List notes, double seconds) {
+RenderedAudio? synthesiseEvents(Uint8List soundFont, Float32List notes, double seconds) {
   const tail = 1.0;
   return using((arena) {
     final sf2 = arena<Uint8>(soundFont.length);
     sf2.asTypedList(soundFont.length).setAll(0, soundFont);
     final events = arena<Float>(notes.length + 1);
     events.asTypedList(notes.length).setAll(0, notes);
-    final out = arena<Pointer<Float>>();
+    final out = arena<Pointer<Int16>>();
     final frames = _synthRender(
       sf2,
       soundFont.length,
@@ -303,14 +316,33 @@ RenderedAudio? synthesise(Uint8List soundFont, Float32List notes, double seconds
   });
 }
 
-/// Loops [audio]. Returns an error code, 0 for success.
-int playStart(RenderedAudio audio, int startFrame) => _playStart(
-  Pointer.fromAddress(audio.address),
-  audio.frames,
-  audio.loopFrames,
-  RenderedAudio.rate,
-  startFrame,
-);
+/// Loads [parts] to play one after another, [repeats] times each, or the first
+/// one forever if that's 0. Returns an error code, 0 for success.
+int playLoad(List<RenderedAudio> parts, {int repeats = 0, int startFrame = 0}) =>
+    using((arena) {
+      final pcm = arena<Pointer<Int16>>(parts.length + 1);
+      final frames = arena<Int32>(parts.length + 1);
+      final loops = arena<Int32>(parts.length + 1);
+      for (final (i, part) in parts.indexed) {
+        pcm[i] = Pointer.fromAddress(part.address);
+        frames[i] = part.frames;
+        loops[i] = part.loopFrames;
+      }
+      return _playLoad(pcm, frames, loops, parts.length, repeats, startFrame);
+    });
+
+/// As [playLoad], and starts playing.
+int playStart(List<RenderedAudio> parts, {int repeats = 0, int startFrame = 0}) {
+  final error = playLoad(parts, repeats: repeats, startFrame: startFrame);
+  return error == 0 ? _playStart(RenderedAudio.rate) : error;
+}
+
+/// The next [frames] of what's loaded, as the audio device would get them.
+Float32List playMix(int frames) => using((arena) {
+  final out = arena<Float>(frames * 2 + 1);
+  _playMix(out, frames);
+  return Float32List.fromList(out.asTypedList(frames * 2));
+});
 
 /// Releases audio that never reached the player.
 void discardAudio(RenderedAudio audio) => _free(Pointer.fromAddress(audio.address));
