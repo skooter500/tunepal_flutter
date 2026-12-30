@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:tunepal/core/abc.dart';
 import 'package:tunepal/core/library.dart';
 import 'package:tunepal/core/my_tunes.dart';
+import 'package:tunepal/core/sharing.dart';
 import 'package:tunepal/core/tune.dart';
 
 const _two = '''
@@ -132,6 +133,63 @@ void main() {
       expect(mine.importOriginal(path, library.sourceNames), 0);
       original.close();
       expect(File('$path-wal').existsSync(), isFalse);
+    });
+  });
+
+  group('Sets', () {
+    late Database db;
+    late MyTunes mine;
+    Tune tune(String title, {String source = ''}) =>
+        tuneFromAbc('X:1\nT:$title\nK:D\nDEF|', tunepalId: 'id $title', source: source);
+    List<String> titles(int id) => [for (final tune in mine.findSet(id)!.tunes) tune.title];
+    setUp(() => mine = MyTunes(db = sqlite3.openInMemory()));
+
+    test('are kept in order, newest first', () {
+      final first = mine.createSet('First', [tune('A'), tune('B')]);
+      final second = mine.createSet('Second');
+      mine.setTunes(first, [tune('B'), tune('C'), tune('A')]);
+      mine.renameSet(second, 'Renamed');
+      // As after a restart
+      mine = MyTunes(db);
+      expect(mine.sets.map((set) => set.name), ['Renamed', 'First']);
+      expect(titles(first), ['B', 'C', 'A']);
+      expect(mine.findSet(first)!.tunes.first.notation, contains('DEF|'));
+      expect(mine.tunes, isEmpty);
+    });
+
+    test('come back where they were when undeleted', () {
+      for (final name in ['A', 'B', 'C']) {
+        mine.createSet(name, [tune('In $name')]);
+      }
+      final set = mine.sets[1];
+      final position = mine.removeSet(set);
+      expect(mine.sets.map((set) => set.name), ['C', 'A']);
+      mine.restoreSet(set, position);
+      expect(mine.sets.map((set) => set.name), ['C', 'B', 'A']);
+      expect(mine.sets[1].tunes.single.title, 'In B');
+    });
+
+    test('follow edits, and outlast My Tunes', () {
+      final id = mine.createSet('Set', [tune('A'), tune('B')]);
+      mine.save(tuneFromAbc('X:1\nT:Edited\nK:G\nG|', tunepalId: 'id A'));
+      expect(titles(id), ['Edited', 'B']);
+      mine.removeAll();
+      expect(titles(id), ['Edited', 'B']);
+    });
+
+    test('keep their name, order and tunes when shared', () {
+      final tunes = [tune('B', source: 'thesession.org'), tune('A')];
+      final file = readAbcFile(writeAbc(tunes, DateTime(2026), setName: 'Friday\nnight: X:1'));
+      expect(file.setName, 'Friday night: X:1');
+      expect(file.tunes.map((tune) => (tune.tunepalId, tune.source)), [('id B', 'thesession.org'), ('id A', '')]);
+      expect(sameMusic(file.tunes.first, tunes.first), isTrue);
+
+      expect(readAbcFile(writeAbc(tunes, DateTime(2026))).setName, isNull);
+      expect(readAbcFile('X:1\nT:A\nK:D\nD|\n\nTunepal set: No').setName, isNull);
+      expect(
+        setText('Friday', tunes),
+        'Friday\n1. B\nhttps://tunepal.org/index.html#!/tune/id+B\n2. A',
+      );
     });
   });
 }

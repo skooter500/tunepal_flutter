@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'abc.dart';
 import 'native.dart';
 import 'tune.dart';
 
@@ -49,13 +50,29 @@ String foldTitle(String text) {
   return folded.replaceAll(RegExp('[\u0300-\u036f]'), '');
 }
 
+/// One of the collections that the tunes come from.
+class TuneBook {
+  const TuneBook(this.id, this.name, this.count);
+  final int id;
+  final String name;
+  final int count;
+}
+
+/// The tunes in a book, by row in the collection. [letters] has where each
+/// first letter starts in [ids], and is empty unless they're in title order.
+typedef BookTunes = ({Int32List ids, Map<String, int> letters});
+
 /// The tune collection. Everything runs on the device.
 class TuneLibrary {
-  TuneLibrary._(this._db, this._index, this._tuneOfKey);
+  TuneLibrary._(this._path, this._db, this._index, this._tuneOfKey, this.books);
 
+  final String _path;
   final Database _db;
   final SearchIndex _index;
   final Int32List _tuneOfKey;
+
+  /// In order of name.
+  final List<TuneBook> books;
 
   /// Copies the bundled database out on first run and after updates.
   static Future<TuneLibrary> open() async {
@@ -99,16 +116,16 @@ class TuneLibrary {
   }
 
   static Future<TuneLibrary> openFile(String path) async {
-    final (address, tunes) = await Isolate.run(() => _load(path));
+    final (address, tunes, books) = await Isolate.run(() => _load(path));
     final db = sqlite3.open(path, mode: OpenMode.readOnly);
     Tune.shortSources = {
       for (final row in db.select('SELECT name, short_name FROM sources'))
         row.columnAt(0) as String: row.columnAt(1) as String,
     };
-    return TuneLibrary._(db, SearchIndex(address), tunes);
+    return TuneLibrary._(path, db, SearchIndex(address), tunes, books);
   }
 
-  static (int, Int32List) _load(String path) {
+  static (int, Int32List, List<TuneBook>) _load(String path) {
     final db = sqlite3.open(path, mode: OpenMode.readOnly);
     final keys = <String>[];
     final tunes = <int>[];
@@ -123,9 +140,19 @@ class TuneLibrary {
       sources.add(row.columnAt(2) as int);
       meters.add(row.columnAt(3) as int);
     }
+    final counts = <int, int>{};
+    for (final source in sources) {
+      counts[source] = (counts[source] ?? 0) + 1;
+    }
+    final books = [
+      for (final row in db.select('SELECT id, name FROM sources'))
+        TuneBook(row.columnAt(0) as int, row.columnAt(1) as String, counts[row.columnAt(0)] ?? 0),
+    ];
+    String order(TuneBook book) => foldTitle(book.name).replaceFirst(RegExp('^the '), '');
+    books.sort((a, b) => order(a).compareTo(order(b)));
     db.close();
     final index = SearchIndex.build(keys, sources, meters);
-    return (index.address, Int32List.fromList(tunes));
+    return (index.address, Int32List.fromList(tunes), books);
   }
 
   static const _columns = '''
@@ -157,6 +184,49 @@ class TuneLibrary {
     );
     return [for (final row in rows) _tune(row)];
   }
+
+  /// The tunes in [book], with [query] in a title if there is one.
+  Future<BookTunes> browse(
+    TuneBook book, {
+    String query = '',
+    Rhythm rhythm = Rhythm.any,
+    bool byTitle = true,
+  }) {
+    final path = _path, folded = foldTitle(query.trim());
+    // The largest book takes a moment to sort
+    return Isolate.run(() {
+      final db = sqlite3.open(path, mode: OpenMode.readOnly);
+      final rows = db.select(
+        '''
+        SELECT id, substr(folded, 1, 1) FROM tunes
+        WHERE source = ?1 AND (?2 = 0 OR meter_group = ?2) AND instr(folded, ?3) > 0
+        ORDER BY ${byTitle ? 'folded, id' : 'id'}''',
+        [book.id, rhythm.index, folded],
+      );
+      final ids = Int32List(rows.length);
+      final letters = <String, int>{};
+      for (final (i, row) in rows.indexed) {
+        ids[i] = row.columnAt(0) as int;
+        if (!byTitle) continue;
+        final letter = (row.columnAt(1) as String).toUpperCase();
+        letters.putIfAbsent(RegExp('[A-Z]').hasMatch(letter) ? letter : '#', () => i);
+      }
+      db.close();
+      return (ids: ids, letters: letters);
+    });
+  }
+
+  /// [tune] with its ABC, if it came from a list without it.
+  Tune withNotation(Tune tune) => tune.notation != null
+      ? tune
+      : tuneFromAbc(
+          notation(tune.id!).replaceAll(RegExp(r'\r\n?'), '\n'),
+          tunepalId: tune.tunepalId,
+          source: tune.source,
+        ).withDetails(tune);
+
+  Tune tune(int id) =>
+      _tune(_db.select('SELECT $_columns WHERE tunes.id = ?', [id]).first);
 
   /// Finds the tunes closest to a recording.
   Future<({String notes, List<Tune> tunes})> searchPlayed(

@@ -40,8 +40,8 @@ class _MyTunesPageState extends State<MyTunesPage> {
   Future<void> _import() async {
     final messenger = ScaffoldMessenger.of(context);
     try {
-      final tunes = await openAbcFile();
-      if (tunes != null && mounted) openTunes(context, widget.services, tunes);
+      final file = await openAbcFile();
+      if (file != null && mounted) openTunes(context, widget.services, file);
     } catch (error) {
       messenger.showSnackBar(SnackBar(content: Text('Couldn\'t open that file: $error')));
     }

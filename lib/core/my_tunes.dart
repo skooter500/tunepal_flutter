@@ -9,7 +9,20 @@ import 'abc.dart';
 import 'library.dart';
 import 'tune.dart';
 
-/// The player's own tune book, newest first until they reorder it.
+/// Tunes to play one after another.
+class TuneSet {
+  const TuneSet(this.id, this.name, this.tunes);
+  final int id;
+  final String name;
+
+  /// With their ABC, so that a set doesn't depend on My Tunes.
+  final List<Tune> tunes;
+
+  bool has(Tune tune) => tunes.any((other) => other.tunepalId == tune.tunepalId);
+}
+
+/// The player's own tune book and sets. Tunes are newest first until the
+/// player reorders them.
 class MyTunes extends ChangeNotifier {
   MyTunes(this._db) {
     _db.execute('''
@@ -18,12 +31,26 @@ class MyTunes extends ChangeNotifier {
         title TEXT NOT NULL, alt_title TEXT NOT NULL, type TEXT NOT NULL, key_sig TEXT NOT NULL,
         meter TEXT NOT NULL, source TEXT NOT NULL, notation TEXT NOT NULL,
         starred INTEGER NOT NULL DEFAULT 0)''');
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS sets (
+        id INTEGER PRIMARY KEY, position INTEGER NOT NULL, name TEXT NOT NULL)''');
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS set_tunes (
+        id INTEGER PRIMARY KEY, set_id INTEGER NOT NULL, position INTEGER NOT NULL,
+        tunepal_id TEXT NOT NULL, title TEXT NOT NULL, alt_title TEXT NOT NULL,
+        type TEXT NOT NULL, key_sig TEXT NOT NULL, meter TEXT NOT NULL,
+        source TEXT NOT NULL, notation TEXT NOT NULL)''');
     _load();
   }
 
   final Database _db;
   var _tunes = <Tune>[];
   List<Tune> get tunes => List.unmodifiable(_tunes);
+
+  var _sets = <TuneSet>[];
+
+  /// Newest first.
+  List<TuneSet> get sets => List.unmodifiable(_sets);
 
   static Future<MyTunes> open(TuneLibrary library) async {
     final folder = await getApplicationSupportDirectory();
@@ -47,20 +74,30 @@ class MyTunes extends ChangeNotifier {
   void _load() {
     _tunes = [
       for (final row in _db.select('SELECT * FROM my_tunes ORDER BY position'))
-        Tune(
-          savedId: row['id'] as int,
-          tunepalId: row['tunepal_id'] as String,
-          title: row['title'] as String,
-          altTitle: row['alt_title'] as String,
-          type: row['type'] as String,
-          key: row['key_sig'] as String,
-          meter: row['meter'] as String,
-          source: row['source'] as String,
-          notation: row['notation'] as String,
-          starred: row['starred'] != 0,
-        ),
+        _read(row, savedId: row['id'] as int, starred: row['starred'] != 0),
+    ];
+    final setTunes = <int, List<Tune>>{};
+    for (final row in _db.select('SELECT * FROM set_tunes ORDER BY position')) {
+      (setTunes[row['set_id'] as int] ??= []).add(_read(row));
+    }
+    _sets = [
+      for (final row in _db.select('SELECT id, name FROM sets ORDER BY position'))
+        TuneSet(row['id'] as int, row['name'] as String, setTunes[row['id']] ?? const []),
     ];
   }
+
+  static Tune _read(Row row, {int? savedId, bool starred = false}) => Tune(
+    savedId: savedId,
+    tunepalId: row['tunepal_id'] as String,
+    title: row['title'] as String,
+    altTitle: row['alt_title'] as String,
+    type: row['type'] as String,
+    key: row['key_sig'] as String,
+    meter: row['meter'] as String,
+    source: row['source'] as String,
+    notation: row['notation'] as String,
+    starred: starred,
+  );
 
   void _change(void Function() work) {
     _db.execute('BEGIN');
@@ -125,20 +162,20 @@ class MyTunes extends ChangeNotifier {
     return fresh.length;
   }
 
-  /// Saves an edited tune over the one with the same ID, or adds it.
+  /// Saves an edited tune over the one with the same ID, or adds it. Sets with
+  /// the tune get the new version too.
   void save(Tune tune) {
-    if (find(tune.tunepalId) == null) {
-      add([tune]);
-      return;
-    }
-    _change(
-      () => _db.execute(
-        '''
-        UPDATE my_tunes SET title = ?, alt_title = ?, type = ?, key_sig = ?, meter = ?,
-          notation = ? WHERE tunepal_id = ?''',
-        [tune.title, tune.altTitle, tune.type, tune.key, tune.meter, tune.notation!, tune.tunepalId],
-      ),
-    );
+    add([tune]);
+    _change(() {
+      for (final table in ['my_tunes', 'set_tunes']) {
+        _db.execute(
+          '''
+          UPDATE $table SET title = ?, alt_title = ?, type = ?, key_sig = ?, meter = ?,
+            notation = ? WHERE tunepal_id = ?''',
+          [tune.title, tune.altTitle, tune.type, tune.key, tune.meter, tune.notation!, tune.tunepalId],
+        );
+      }
+    });
   }
 
   void setStarred(Tune tune, bool starred) => _change(
@@ -175,6 +212,56 @@ class MyTunes extends ChangeNotifier {
       statement.execute([i, tune.savedId]);
     }
     statement.close();
+  }
+
+  TuneSet? findSet(int id) => _sets.where((set) => set.id == id).firstOrNull;
+
+  /// Makes a set, and returns its ID.
+  int createSet(String name, [List<Tune> tunes = const []]) {
+    late int id;
+    _change(() {
+      _db.execute('UPDATE sets SET position = position + 1');
+      _db.execute('INSERT INTO sets (position, name) VALUES (0, ?)', [name]);
+      id = _db.lastInsertRowId;
+      _writeSetTunes(id, tunes);
+    });
+    return id;
+  }
+
+  void renameSet(int id, String name) =>
+      _change(() => _db.execute('UPDATE sets SET name = ? WHERE id = ?', [name, id]));
+
+  /// Changes which tunes are in a set, or their order.
+  void setTunes(int id, List<Tune> tunes) => _change(() => _writeSetTunes(id, tunes));
+
+  /// Removes a set, and returns what [restoreSet] needs to undo it.
+  int removeSet(TuneSet set) {
+    final position =
+        _db.select('SELECT position FROM sets WHERE id = ?', [set.id]).first.columnAt(0) as int;
+    _change(() {
+      _db.execute('DELETE FROM sets WHERE id = ?', [set.id]);
+      _db.execute('DELETE FROM set_tunes WHERE set_id = ?', [set.id]);
+    });
+    return position;
+  }
+
+  void restoreSet(TuneSet set, int position) => _change(() {
+    _db.execute('UPDATE sets SET position = position + 1 WHERE position >= ?', [position]);
+    // Another set may have its old ID by now
+    _db.execute('INSERT INTO sets (position, name) VALUES (?, ?)', [position, set.name]);
+    _writeSetTunes(_db.lastInsertRowId, set.tunes);
+  });
+
+  void _writeSetTunes(int id, List<Tune> tunes) {
+    _db.execute('DELETE FROM set_tunes WHERE set_id = ?', [id]);
+    for (final (i, tune) in tunes.indexed) {
+      _db.execute(
+        '''
+        INSERT INTO set_tunes (set_id, position, tunepal_id, title, alt_title, type,
+          key_sig, meter, source, notation) VALUES (?,?,?,?,?,?,?,?,?,?)''',
+        [id, i, tune.tunepalId, tune.title, tune.altTitle, tune.type, tune.key, tune.meter, tune.source, tune.notation!],
+      );
+    }
   }
 
   /// Copies the tunes from the original Android app's database at [path].

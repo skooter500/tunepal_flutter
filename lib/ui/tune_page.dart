@@ -5,7 +5,6 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/abc.dart';
 import '../core/instruments.dart';
 import '../core/microphone.dart';
 import '../core/native.dart' as native;
@@ -16,6 +15,7 @@ import '../main.dart';
 import 'actions.dart';
 import 'edit_page.dart';
 import 'score_view.dart';
+import 'sets_page.dart';
 
 class TunePage extends StatefulWidget {
   const TunePage({super.key, required this.services, required this.tune});
@@ -28,7 +28,7 @@ class TunePage extends StatefulWidget {
 
 class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
   // The player's own version if they have saved it, which they may have edited
-  late var _tune = _withNotation(
+  late var _tune = widget.services.library.withNotation(
     widget.services.myTunes.find(widget.tune.tunepalId) ?? widget.tune,
   );
   String get _notation => _tune.notation!;
@@ -67,14 +67,6 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused && _playing) _pause();
   }
-
-  Tune _withNotation(Tune tune) => tune.notation != null
-      ? tune
-      : tuneFromAbc(
-          widget.services.library.notation(tune.id!).replaceAll(RegExp(r'\r\n?'), '\n'),
-          tunepalId: tune.tunepalId,
-          source: tune.source,
-        ).withDetails(tune);
 
   void _say(String message, {SnackBarAction? action}) => ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
@@ -226,6 +218,10 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
               PopupMenuItem(
                 value: () => setState(() => _showAbc = !_showAbc),
                 child: Text(_showAbc ? 'Show score' : 'Show ABC'),
+              ),
+              PopupMenuItem(
+                value: () => addToSet(this.context, widget.services, _tune),
+                child: const Text('Add to set'),
               ),
               PopupMenuItem(value: _edit, child: const Text('Edit')),
               if (canSaveFiles)

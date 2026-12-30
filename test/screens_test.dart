@@ -13,6 +13,8 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:tunepal/core/abc.dart';
 import 'package:tunepal/core/my_tunes.dart';
 import 'package:tunepal/core/score.dart';
+import 'package:tunepal/ui/import_page.dart';
+import 'package:tunepal/ui/shell.dart';
 import 'package:tunepal/main.dart';
 import 'package:tunepal/ui/score_view.dart';
 
@@ -155,6 +157,115 @@ void main() {
     await tester.tap(find.text('Undo'));
     await tester.pumpAndSettle();
     expect(services.myTunes.tunes[1].title, 'Third');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('browses a tune book', (tester) async {
+    await start(tester, const Size(390, 780));
+    await tester.tap(find.text('Tune Books'));
+    await tester.pumpAndSettle();
+    await capture(tester, 'phone-books');
+    await tester.scrollUntilVisible(
+      find.text('thesession.org'), 300,
+      scrollable: find.byType(Scrollable).hitTestable().first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('thesession.org'));
+    await tester.pumpAndSettle();
+    await waitFor(tester, find.text('M'));
+    expect(find.text('54,717 tunes'), findsWidgets);
+    await tester.tap(find.text('M'));
+    await tester.pumpAndSettle();
+    final top = find.descendant(of: find.byType(ListTile), matching: find.byType(Text));
+    expect(tester.widget<Text>(top.hitTestable().first).data, startsWith('M'));
+    await capture(tester, 'phone-book');
+
+    await tester.enterText(find.byType(TextField).hitTestable(), 'morrisons');
+    await waitFor(tester, find.byTooltip('Clear').hitTestable());
+    for (var i = 0; i < 40 && find.text('54,717 tunes').hitTestable().evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Morrison').hitTestable().first);
+    await waitFor(tester, find.byType(ScoreView));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('makes a set, and opens a shared one', (tester) async {
+    await start(tester, const Size(390, 780));
+    await tester.enterText(find.byType(TextField).first, 'cooleys');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ListTile).first);
+    await waitFor(tester, find.byType(ScoreView));
+    await tester.tap(find.byTooltip('Show menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add to set'));
+    await tester.pumpAndSettle();
+    expect(find.text("Cooley's set"), findsOneWidget);
+    await tester.enterText(find.byType(TextField).last, 'Friday reels');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(services.myTunes.sets.single.tunes.single.title, "Cooley's");
+
+    // A set that has the tune can't take it again
+    await tester.tap(find.byTooltip('Show menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add to set'));
+    await tester.pumpAndSettle();
+    expect(find.text('Already in this set'), findsOneWidget);
+    await capture(tester, 'phone-addtoset');
+    await tester.tapAt(const Offset(200, 60));
+    await tester.pumpAndSettle();
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('My Tunes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sets'));
+    await tester.pumpAndSettle();
+    await capture(tester, 'phone-sets');
+    await tester.tap(find.text('Friday reels'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add tunes'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).hitTestable(), 'wise maid');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ListTile).hitTestable().first);
+    await tester.pumpAndSettle();
+    await capture(tester, 'phone-pick');
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    final set = services.myTunes.sets.single;
+    expect(set.tunes, hasLength(2));
+    await capture(tester, 'phone-set');
+
+    await tester.tap(find.byTooltip('Remove').first);
+    await tester.pumpAndSettle();
+    expect(services.myTunes.sets.single.tunes, hasLength(1));
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(services.myTunes.sets.single.tunes.map((t) => t.title), set.tunes.map((t) => t.title));
+
+    await tester.tap(find.byTooltip('Show menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete set'));
+    await tester.pumpAndSettle();
+    expect(services.myTunes.sets, isEmpty);
+
+    openTunes(
+      tester.element(find.byType(Shell)),
+      services,
+      readAbcFile(writeAbc(set.tunes, DateTime(2026), setName: set.name)),
+    );
+    await tester.pumpAndSettle();
+    await capture(tester, 'phone-openset');
+    await tester.tap(find.text('Save set'));
+    await tester.pumpAndSettle();
+    expect(services.myTunes.sets.single.name, 'Friday reels');
+    expect(services.myTunes.sets.single.tunes, hasLength(2));
+    expect(find.text('Add tunes'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

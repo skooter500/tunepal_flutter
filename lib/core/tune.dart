@@ -42,11 +42,13 @@ class Tune {
   /// How well it fits what was played, up to 1.
   final double? match;
 
-  String get details => [
-    type,
-    key,
-    shortSources[source] ?? source,
-  ].where((part) => part.isNotEmpty).join(' · ');
+  String get details => _join([type, key, shortSources[source] ?? source]);
+
+  /// [details] for a list with only one tune book's tunes.
+  String get detailsInBook => _join([altTitle, type, key]);
+
+  static String _join(List<String> parts) =>
+      parts.where((part) => part.isNotEmpty).join(' · ');
 
   /// Its page on tunepal.org, which only has tunes from tune books.
   String? get link => source.isEmpty

@@ -1,13 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/abc.dart';
 import '../core/sharing.dart';
-import '../core/tune.dart';
 import '../main.dart';
+import 'books_page.dart';
 import 'home_page.dart';
 import 'import_page.dart';
 import 'my_tunes_page.dart';
+import 'sets_page.dart';
 
-/// The two tabs, along the bottom on phones and down the side on wide screens.
+/// The main pages, along the bottom on phones and down the side on wide screens.
 class Shell extends StatefulWidget {
   const Shell({super.key, required this.services});
   final Services services;
@@ -21,6 +23,7 @@ class _ShellState extends State<Shell> {
 
   static const _tabs = [
     (label: 'Find', icon: Icons.search, selected: Icons.search),
+    (label: 'Tune Books', icon: Icons.menu_book_outlined, selected: Icons.menu_book),
     (label: 'My Tunes', icon: Icons.bookmarks_outlined, selected: Icons.bookmarks),
   ];
 
@@ -30,8 +33,8 @@ class _ShellState extends State<Shell> {
     AbcInbox.listen(_opened);
   }
 
-  void _opened(List<Tune> tunes) {
-    if (mounted) openTunes(context, widget.services, tunes);
+  void _opened(AbcFile file) {
+    if (mounted) openTunes(context, widget.services, file);
   }
 
   @override
@@ -46,7 +49,8 @@ class _ShellState extends State<Shell> {
       index: _tab,
       children: [
         HomePage(services: widget.services, active: _tab == 0),
-        MyTunesPage(services: widget.services),
+        BooksPage(services: widget.services),
+        _Saved(services: widget.services),
       ],
     );
     return Scaffold(
@@ -86,4 +90,28 @@ class _ShellState extends State<Shell> {
             ),
     );
   }
+}
+
+/// The player's own tunes and sets.
+class _Saved extends StatelessWidget {
+  const _Saved({required this.services});
+  final Services services;
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+    length: 2,
+    child: SafeArea(
+      bottom: false,
+      child: Column(
+        children: [
+          const TabBar(tabs: [Tab(text: 'Tunes'), Tab(text: 'Sets')]),
+          Expanded(
+            child: TabBarView(
+              children: [MyTunesPage(services: services), SetsPage(services: services)],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }

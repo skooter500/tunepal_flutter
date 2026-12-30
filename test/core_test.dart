@@ -85,6 +85,28 @@ void main() {
     expect(library.searchTitles("'; DROP TABLE tunes"), isEmpty);
   });
 
+  test('every tune can be browsed from its book', () async {
+    expect(library.books, hasLength(34));
+    expect(library.books.fold(0, (sum, book) => sum + book.count), 66962);
+    for (final book in library.books.where((book) => book.count < 2000)) {
+      expect((await library.browse(book)).ids, hasLength(book.count));
+    }
+
+    final session = library.books.firstWhere((book) => book.name == 'thesession.org');
+    final all = await library.browse(session);
+    expect(all.ids, hasLength(session.count));
+    expect(all.ids.toSet(), hasLength(session.count));
+    for (final MapEntry(key: letter, value: i) in all.letters.entries.where((e) => e.key != '#')) {
+      expect(foldTitle(library.tune(all.ids[i]).title), startsWith(letter.toLowerCase()));
+      if (i > 0) expect(foldTitle(library.tune(all.ids[i - 1]).title), isNot(startsWith(letter.toLowerCase())));
+    }
+
+    final oneills = library.books.firstWhere((book) => book.name.startsWith("O'Neill"));
+    final jigs = await library.browse(oneills, query: 'banish', rhythm: Rhythm.jigs, byTitle: false);
+    expect(jigs.ids.map((id) => library.tune(id).title), ['Banish misfortune']);
+    expect(jigs.letters, isEmpty);
+  });
+
   const abc = 'X:1\nT:Test\nR:jig\nM:6/8\nL:1/8\nK:D\n|:~F2D DED|1 d3 d2:|2 d3 d3|]\n';
 
   test('plays repeats and endings in order', () {

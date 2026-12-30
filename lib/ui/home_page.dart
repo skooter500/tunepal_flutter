@@ -11,6 +11,7 @@ import '../core/microphone.dart';
 import '../core/native.dart' as native;
 import '../core/tune.dart';
 import '../main.dart';
+import 'choice.dart';
 import 'logo.dart';
 import 'tune_page.dart';
 
@@ -267,14 +268,14 @@ class _HomePageState extends State<HomePage> {
     child: Row(
       spacing: 8,
       children: [
-        _Choice(
+        Choice(
           label: _rhythm.label,
           tooltip: 'Rhythm',
           value: _rhythm,
           options: {for (final rhythm in Rhythm.values) rhythm: rhythm.label},
           onSelected: _setRhythm,
         ),
-        _Choice(
+        Choice(
           label: 'Instrument in ${fundamentals[_fundamental]}',
           tooltip: 'Key of your instrument',
           value: _fundamental,
@@ -385,41 +386,6 @@ class _HomePageState extends State<HomePage> {
       },
     );
   }
-}
-
-class _Choice<T> extends StatelessWidget {
-  const _Choice({
-    required this.label,
-    required this.tooltip,
-    required this.value,
-    required this.options,
-    required this.onSelected,
-  });
-  final String label;
-  final String tooltip;
-  final T value;
-  final Map<T, String> options;
-  final ValueChanged<T> onSelected;
-
-  @override
-  Widget build(BuildContext context) => MenuAnchor(
-    menuChildren: [
-      for (final MapEntry(:key, :value) in options.entries)
-        MenuItemButton(
-          leadingIcon: Icon(Icons.check, color: key == this.value ? null : Colors.transparent),
-          onPressed: () => onSelected(key),
-          child: Text(value),
-        ),
-    ],
-    builder: (context, menu, _) => ActionChip(
-      tooltip: tooltip,
-      label: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [Text(label), const Icon(Icons.arrow_drop_down, size: 18)],
-      ),
-      onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-    ),
-  );
 }
 
 class _RecordButton extends StatelessWidget {
