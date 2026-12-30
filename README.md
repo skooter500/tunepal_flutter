@@ -31,6 +31,7 @@ with the C++ desktop workload.
 | `lib/core/abc.dart` | Reads and writes ABC files, compatible with the original app's |
 | `lib/core/sharing.dart` | Sharing, saving and opening ABC files |
 | `lib/core/score.dart` | Runs abc2svg and turns its output into shapes to draw |
+| `assets/js/ornaments.js` | How rolls, cuts and other ornaments are played |
 | `lib/core/native.dart` | Bindings to the native library |
 | `native/core.cpp` | Transcription and search |
 | `native/transcriber/` | Turns a recording into notes, from the original apps |

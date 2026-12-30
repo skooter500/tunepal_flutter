@@ -65,6 +65,7 @@ void main() {
       ScoreEngraver([
         File('assets/js/abc2svg.js').readAsStringSync(),
         File('assets/js/playback.js').readAsStringSync(),
+        File('assets/js/ornaments.js').readAsStringSync(),
       ]),
       Future.value(Uint8List(0)),
       await SharedPreferences.getInstance(),

@@ -102,7 +102,7 @@ function withoutSlurs(notation) {
   }).join("\n");
 }
 // Adds the last ending, unless playback stopped after reaching the final note
-function addLastEnding(first, notes, played) {
+function addLastEnding(first, notes, played, play) {
   var NOTE = abc2svg.C.NOTE, BAR = abc2svg.C.BAR, ending = null, final = null, offset, s;
   for (s = first; s; s = s.ts_next) {
     if (s.type == BAR && s.text && s.text[0] > "1" && s.text[0] <= "9") ending = s;
@@ -114,13 +114,13 @@ function addLastEnding(first, notes, played) {
   for (s = ending.ts_next; s; s = s.ts_next) {
     if (s.type == NOTE) {
       s.notes.forEach(function (note) {
-        if (!note.tie_s) notes.push([s.ptim + offset, s.pdur, note.midi]);
+        if (!note.tie_s) play(s, note.midi, s.ptim + offset, s.pdur);
       });
     }
   }
 }
 function engrave(notation, options) {
-  var abc, notes = [], tune, audio, player, played = null;
+  var abc, notes = [], tune, audio, player, play, played = null;
   try {
     abc = draw(notation, options);
   } catch (e) {
@@ -131,6 +131,7 @@ function engrave(notation, options) {
   if (tune) {
     audio = ToAudio();
     audio.add(tune[0], tune[1], tune[3]);
+    play = ornamentPlayer(tune[0], notes);
     player = {
       conf: { speed: 1 }, tgen: 3600, v_c: [], c_i: [],
       stop: false, s_end: null, s_cur: tune[0], repn: false, repv: 0,
@@ -138,7 +139,7 @@ function engrave(notation, options) {
       get_time: function () { return -.3 },
       midi_ctrl: function () {}, midi_prog: function () {},
       note_run: function (po, s, pitch, start, duration) {
-        notes.push([start, duration, pitch]);
+        play(s, pitch, start, duration);
         played = s;
       }
     };
@@ -147,7 +148,7 @@ function engrave(notation, options) {
     } catch (e) {
       // It can run off the end at a tune's final repeat
       errors += "Playback: " + e.message + "\n";
-      addLastEnding(tune[0], notes, played);
+      addLastEnding(tune[0], notes, played, play);
     }
   }
   return JSON.stringify({ svg: svg, notes: notes, errors: errors });
@@ -161,6 +162,7 @@ class ScoreEngraver {
   static Future<ScoreEngraver> load() async => ScoreEngraver([
     await rootBundle.loadString('assets/js/abc2svg.js'),
     await rootBundle.loadString('assets/js/playback.js'),
+    await rootBundle.loadString('assets/js/ornaments.js'),
   ]);
 
   /// Engraves [notation] to fit [width] logical pixels.
@@ -177,6 +179,9 @@ class ScoreEngraver {
       '%%topspace 0',
       '%%titlefont serif 20',
       '%%stretchlast 0.7',
+      // Standard ABC shorthands that abc2svg doesn't start with
+      'U:R=!roll!',
+      'U:J=!slide!',
       // Narrow screens can't hold the original lines, so refill them
       if (width < 600) '%%linebreak <none>',
       '',
@@ -204,6 +209,9 @@ class ScoreEngraver {
 
   // A blank line ends a tune in ABC, but some collections have stray ones
   static String _clean(String notation) => notation
+      // Older ways to write ornaments
+      .replaceAllMapped(RegExp(r'\+(slide|trill|roll|turn|mordent)\+'), (m) => '!${m[1]}!')
+      .replaceAll('!tr!', '!trill!')
       .replaceAll(RegExp(r'\r\n?'), '\n')
       .split('\n')
       .where((line) => line.trim().isNotEmpty)

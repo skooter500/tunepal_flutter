@@ -17,6 +17,7 @@ void main() {
   final scripts = [
     File('assets/js/abc2svg.js').readAsStringSync(),
     File('assets/js/playback.js').readAsStringSync(),
+    File('assets/js/ornaments.js').readAsStringSync(),
   ];
   final soundFont = File('assets/sounds/tunepal.sf2').readAsBytesSync();
   setUpAll(() async => library = await TuneLibrary.openFile('assets/data/tunes.db'));
@@ -90,7 +91,7 @@ void main() {
     final score = ScoreEngraver.engraveSync(scripts, abc, 700);
     expect(score.errors, isEmpty);
     final pitches = score.notes.map((n) => n.pitch.toInt());
-    expect(pitches, [66, 62, 62, 64, 62, 74, 74, 66, 62, 62, 64, 62, 74, 74]);
+    expect(pitches, [67, 66, 64, 66, 62, 62, 64, 62, 74, 74, 67, 66, 64, 66, 62, 62, 64, 62, 74, 74]);
     expect(score.blocks.expand((b) => b.shapes).whereType<ScoreText>().map((t) => t.text), contains('Test'));
 
     // Notes, clefs and rests are private-use characters in the music font
@@ -100,6 +101,38 @@ void main() {
         .where((t) => t.text.runes.first >= 0xe000);
     expect(glyphs, isNotEmpty);
     expect(glyphs.map((t) => t.font.family).toSet(), {'music'});
+  });
+
+  group('plays', () {
+    // Pitches with their lengths in milliseconds, at 250 to a quaver
+    String played(String music) => ScoreEngraver.engraveSync(
+      scripts, 'X:1\nT:Test\nM:6/8\nL:1/8\nK:G\n$music\n', 700,
+    ).notes.map((n) => '${n.pitch.toInt()}:${(n.duration * 1000).round()}').join(' ');
+
+    for (final (name, music, expected) in [
+      ('a long roll as note, cut, tap', '~G3|', '67:250 69:45 67:205 66:45 67:205'),
+      ('a short roll as cut, tap', '~G2|', '69:45 67:205 66:45 67:205'),
+      ('a roll on a quaver as a cut', '~G|', '69:45 67:205'),
+      ('a roll in the tune\'s key', '~F2|', '67:45 66:205 64:45 66:205'),
+      ('a roll marked R', 'RG2|', '69:45 67:205 66:45 67:205'),
+      ('a trill', 'TG|', '67:83 69:83 67:83'),
+      ('mordents', 'PG2 MG2|', '67:55 69:55 67:390 67:55 66:55 67:390'),
+      ('a turn', '!turn!G2|', '69:55 67:55 66:55 67:335'),
+      ('slides', 'JG2 +slide+G2|', '66:55 67:445 66:55 67:445'),
+      ('a grace note as a cut on the beat', '{a}G3 A3|', '81:45 67:705 69:750'),
+      ('a slashed grace note the same way', 'A3|{/a}G3|', '69:750 81:45 67:705'),
+      ('grace notes on each repeat', '|:{a}G2:|', '81:45 67:455 81:45 67:455'),
+      ('grace notes at the end of a bar', 'A2{GB}|c2|', '69:390 67:55 71:55 72:500'),
+      ('a roll on the top of a chord', '~[Gc]2|', '67:500 74:45 72:205 71:45 72:205'),
+    ]) {
+      test(name, () => expect(played(music), expected));
+    }
+  });
+
+  test('one unplayable note doesn\'t stop a tune from opening', () {
+    final score = ScoreEngraver.engraveSync(scripts, library.notation(67055), 700);
+    expect(score.notes.length, greaterThan(140));
+    expect(score.notes.every((n) => n.duration.isFinite), isTrue);
   });
 
   test('a tune with a slur abc2svg can\'t place is still drawn', () {
