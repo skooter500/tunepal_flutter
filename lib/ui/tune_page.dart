@@ -36,8 +36,6 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
   var _showAbc = false;
 
   Score? _score;
-  Object? _error;
-  double? _width;
 
   late var _program = widget.services.preferences.getInt('program') ?? instruments.keys.first;
   late var _natural = widget.services.preferences.getBool('natural') ?? true;
@@ -47,7 +45,8 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
   // Rises with each change, so that a slow synth result can tell it's stale
   var _request = 0;
   int _loopFrames = 0;
-  var _progress = 0.0;
+  // How far through the tune playing is, or null when it hasn't started
+  final _through = ValueNotifier<double?>(null);
   Timer? _ticker;
 
   @override
@@ -63,6 +62,7 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
     _ticker?.cancel();
     native.playStop();
     keepAwake(false);
+    _through.dispose();
     super.dispose();
   }
 
@@ -93,32 +93,14 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
     _pause();
     setState(() {
       _tune = edited;
-      _progress = 0;
-      _score = _error = _width = null;
+      _through.value = null;
+      _score = null;
     });
   }
 
   Future<void> _copyLink() async {
     await Clipboard.setData(ClipboardData(text: _tune.link!));
     if (mounted) _say('Link copied');
-  }
-
-  // Called while laying out, whenever the width changes
-  Future<void> _engrave(double width) async {
-    _width = width;
-    try {
-      final score = await widget.services.engraver.engrave(_notation, width);
-      if (!mounted || _width != width) return;
-      setState(() {
-        if (score.blocks.isEmpty) {
-          _error = 'empty';
-        } else {
-          _score = score;
-        }
-      });
-    } catch (error) {
-      if (mounted && _width == width) setState(() => _error = error);
-    }
   }
 
   Future<void> _play() async {
@@ -145,7 +127,7 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
       return;
     }
     // Speed and instrument changes carry on from the same place in the tune
-    final error = native.playStart([audio], startFrame: (_progress * audio.loopFrames).floor());
+    final error = native.playStart([audio], startFrame: ((_through.value ?? 0) * audio.loopFrames).floor());
     if (error != 0) {
       _failed('Couldn\'t play: ${native.audioError(error)}');
       return;
@@ -153,8 +135,8 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
     _loopFrames = audio.loopFrames;
     keepAwake(true);
     _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(milliseconds: 100), (_) {
-      setState(() => _progress = native.playPosition() / math.max(1, _loopFrames));
+    _ticker = Timer.periodic(const Duration(milliseconds: 40), (_) {
+      _through.value = native.playPosition() / math.max(1, _loopFrames);
     });
     setState(() {
       _preparing = false;
@@ -238,12 +220,16 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
       ),
       body: _showAbc
           ? _abc()
-          : ColoredBox(
-              color: paperColor,
-              child: LayoutBuilder(builder: (context, constraints) => _sheet(constraints.maxWidth)),
+          : ScoreSheet(
+              engraver: widget.services.engraver,
+              notation: _notation,
+              through: _through,
+              onScore: (score) => setState(() => _score = score),
+              onError: (_) =>
+                  _abc(message: 'This tune can\'t be drawn as a score, so here is its ABC.', color: inkColor),
             ),
       bottomNavigationBar: PlayerBar(
-        progress: _progress,
+        progress: _through,
         playing: _playing || _preparing,
         onPlay: _score == null || _score!.notes.isEmpty ? null : _play,
         onPause: _pause,
@@ -283,21 +269,4 @@ class _TunePageState extends State<TunePage> with WidgetsBindingObserver {
       ],
     ),
   );
-
-  Widget _sheet(double available) {
-    final width = math.min(available - 24, 860).floorToDouble();
-    if (width != _width && width > 100) _engrave(width);
-    if (_error != null && _score == null) {
-      return _abc(message: 'This tune can\'t be drawn as a score, so here is its ABC.', color: inkColor);
-    }
-    final score = _score;
-    if (score == null) return const Center(child: CircularProgressIndicator());
-    return Align(
-      alignment: Alignment.topCenter,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-        child: SizedBox(width: width, child: ScoreView(score: score, ink: inkColor)),
-      ),
-    );
-  }
 }

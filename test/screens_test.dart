@@ -107,6 +107,53 @@ void main() {
     });
   }
 
+  testWidgets('follows the score, and leaves it be after a scroll', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 420);
+    addTearDown(tester.view.reset);
+    final through = ValueNotifier<double?>(null);
+    final tune = services.library.searchTitles('banish misf').first;
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: shot,
+        child: MaterialApp(
+          home: ScoreSheet(
+            engraver: services.engraver,
+            notation: services.library.withNotation(tune).notation!,
+            through: through,
+            onError: (_) => const Text('error'),
+          ),
+        ),
+      ),
+    );
+    await waitFor(tester, find.byType(ScoreView));
+    double scrolled() => tester.state<ScrollableState>(find.byType(Scrollable)).position.pixels;
+    Future<void> goTo(double place) async {
+      through.value = place;
+      await tester.pumpAndSettle();
+    }
+
+    await goTo(0.01);
+    expect(scrolled(), lessThan(120));
+    await goTo(0.62);
+    await capture(tester, 'phone-following');
+    final middle = scrolled();
+    await goTo(0.99);
+    expect(scrolled(), greaterThan(middle));
+    final end = scrolled();
+
+    await tester.dragFrom(const Offset(200, 200), const Offset(0, 100));
+    await tester.pumpAndSettle();
+    final chosen = scrolled();
+    expect(chosen, lessThan(end));
+    await goTo(0.01);
+    expect(scrolled(), chosen);
+    await tester.pump(const Duration(seconds: 5));
+    await goTo(0.02);
+    expect(scrolled(), lessThan(120));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('saves, edits, removes and restores a tune', (tester) async {
     await start(tester, const Size(390, 780));
     await tester.tap(find.text('My Tunes'));

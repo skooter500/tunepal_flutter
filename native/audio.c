@@ -327,11 +327,17 @@ int32_t tp_synth_render(const uint8_t *sf2, int32_t sf2_length, const float *eve
 	if (frames > at) tsf_render_float(synth, pcm + (size_t) at * 2, frames - at, 0);
 
 	float peak = 0;
+	double power = 0;
 	for (int32_t i = 0; i < frames * 2; i++)
+	{
 		if (fabsf(pcm[i]) > peak) peak = fabsf(pcm[i]);
-	// Headroom for the tail overlapping the start of the loop. 16 bits, as a set
-	// can be several minutes long
-	const float gain = peak > 0 ? 0.7f * 32767 / peak : 0;
+		power += (double) pcm[i] * pcm[i];
+	}
+	const float average = (float) sqrt(power / (frames * 2.0));
+	// Headroom for the tail overlapping the start of the loop, and no louder on
+	// average than the other instruments for a steady one such as the whistle.
+	// 16 bits, as a set can be several minutes long
+	const float gain = peak > 0 ? 32767 * fminf(0.7f / peak, 0.19f / average) : 0;
 	int16_t *packed = (int16_t *) malloc(sizeof(int16_t) * 2 * (size_t) frames);
 	for (int32_t i = 0; i < frames * 2; i++) packed[i] = (int16_t) lroundf(pcm[i] * gain);
 	free(pcm);

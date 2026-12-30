@@ -177,6 +177,68 @@ void main() {
     expect(native.runScripts(['typeof std + typeof os + typeof fetch']), 'undefinedundefinedundefined');
   });
 
+  group('following the score', () {
+    Score engrave(String music, [double width = 700]) =>
+        ScoreEngraver.engraveSync(scripts, 'X:1\nT:T\nM:4/4\nL:1/4\nK:D\n$music\n', width);
+    NoteBox boxOf(Score score, int note) =>
+        score.blocks.firstWhere((block) => block.notes.containsKey(note)).notes[note]!;
+
+    test('goes from note to note, and back for a repeat', () {
+      final score = engrave('|:DFAd:|');
+      expect(score.seconds, closeTo(4, 0.01));
+      final lefts = [
+        for (var i = 0; i < 8; i++) boxOf(score, score.playingAt(i * 0.5 + 0.25).single).left,
+      ];
+      for (var i = 0; i < 4; i++) {
+        if (i > 0) expect(lefts[i], greaterThan(lefts[i - 1] + 5));
+        expect(lefts[i + 4], lefts[i]);
+      }
+      // Higher notes are nearer the top
+      expect(boxOf(score, score.playingAt(1.75).single).top, lessThan(boxOf(score, score.playingAt(0.25).single).top));
+    });
+
+    test('works for chords, voices and tunes with no meter', () {
+      expect(engrave('[DFA]d').playingAt(0.25), hasLength(1));
+      expect(engrave('V:1\ndcBA|\nV:2\nD4|').playingAt(1.25), hasLength(2));
+      final free = ScoreEngraver.engraveSync(scripts, 'X:1\nT:T\nM:none\nL:1/4\nK:D\nDFAd\n', 700);
+      expect(free.marks, hasLength(4));
+    });
+
+    test('finds every note that plays, on a phone too', () {
+      for (final id in [67055, 67380, ...library.searchTitles('cooley').take(8).map((tune) => tune.id!)]) {
+        final score = ScoreEngraver.engraveSync(scripts, library.notation(id), 366);
+        final drawn = {for (final block in score.blocks) ...block.notes.keys};
+        expect({for (final mark in score.marks) mark.time}, containsAll({for (final onset in score.onsets) onset.time}));
+        expect(score.marks.every((mark) => drawn.contains(mark.note)), isTrue, reason: 'tune $id');
+      }
+    });
+  });
+
+  test('the whistle sounds an octave above the music, with a whistle\'s overtones', () {
+    final plan = schedule([(start: 0, duration: 1, pitch: 69, loudness: 0.8)], 1, 1, 78);
+    final audio = native.synthesiseEvents(soundFont, plan.events, plan.seconds)!;
+    final pcm = Pointer<Int16>.fromAddress(audio.address).asTypedList(audio.frames * 2);
+    double strength(double frequency) {
+      // Its pitch wavers a little, so take short stretches
+      var sum = 0.0;
+      for (var from = 10000; from < 30000; from += 2000) {
+        var re = 0.0, im = 0.0;
+        for (var i = from; i < from + 2000; i++) {
+          final angle = 2 * math.pi * frequency * i / native.RenderedAudio.rate;
+          re += pcm[i * 2] * math.cos(angle);
+          im += pcm[i * 2] * math.sin(angle);
+        }
+        sum += math.sqrt(re * re + im * im);
+      }
+      return sum;
+    }
+
+    expect(strength(880), greaterThan(10 * strength(440)));
+    expect(strength(2640), greaterThan(strength(1760)));
+    expect(strength(2640), greaterThan(0.1 * strength(880)));
+    native.discardAudio(audio);
+  });
+
   test('synth plays the right pitch', () {
     final plan = schedule([(start: 0, duration: 1, pitch: 69, loudness: 0.8)], 1, 1, 73);
     final audio = native.synthesiseEvents(soundFont, plan.events, plan.seconds)!;

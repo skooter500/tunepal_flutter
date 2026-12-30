@@ -14,6 +14,7 @@ import '../core/tune.dart';
 import '../main.dart';
 import 'actions.dart';
 import 'player_bar.dart';
+import 'score_view.dart';
 import 'tune_page.dart';
 
 String _tunes(int count) => count == 1 ? '1 tune' : '$count tunes';
@@ -220,6 +221,11 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
   List<int> _parts = const [];
   var _timeline = const SetTimeline([], 1);
   SetPlace _place = setStart;
+  // Through the whole set, and through the current tune
+  final _progress = ValueNotifier<double?>(null);
+  final _through = ValueNotifier<double?>(null);
+  // The current tune's score takes the place of the list
+  var _showScore = false;
 
   @override
   void initState() {
@@ -231,6 +237,8 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     services.myTunes.removeListener(_tunesChanged);
+    _progress.dispose();
+    _through.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _request++;
     _ticker?.cancel();
@@ -261,7 +269,9 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
       _parts = const [];
       _timeline = const SetTimeline([], 1);
       _place = setStart;
+      _showScore = false;
     });
+    _moved();
   }
 
   void _say(String message) => ScaffoldMessenger.of(context)
@@ -306,24 +316,44 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
     }
     keepAwake(true);
     _ticker?.cancel();
-    _ticker = Timer.periodic(const Duration(milliseconds: 100), (_) => _tick());
+    _ticker = Timer.periodic(const Duration(milliseconds: 40), (_) => _tick());
     setState(() {
       _preparing = false;
+      if (!_playing && _place == setStart) _showScore = services.preferences.getBool('setScore') ?? true;
       _playing = true;
     });
+    _moved();
+  }
+
+  // Everything that shows the place in the set, apart from what only changes
+  // between times through
+  void _moved() {
+    final total = _timeline.total;
+    _progress.value = total == 0 ? null : _timeline.frameOf(_place) / total;
+    _through.value = total == 0 ? null : _place.through;
   }
 
   void _tick() {
     final frame = native.playPosition();
     if (frame < _timeline.total) {
-      setState(() => _place = _timeline.placeAt(frame));
+      final place = _timeline.placeAt(frame);
+      if (place.part != _place.part || place.pass != _place.pass) {
+        setState(() => _place = place);
+      } else {
+        _place = place;
+      }
+      _moved();
       return;
     }
     // Let the last note ring
     _ticker?.cancel();
     _ticker = Timer(const Duration(seconds: 1), () {
       _pause();
-      setState(() => _place = setStart);
+      setState(() {
+        _place = setStart;
+        _showScore = false;
+      });
+      _moved();
     });
   }
 
@@ -340,7 +370,10 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
   }
 
   void _skipTo(int part) {
+    // The old place would be put back while the sound is made
+    _ticker?.cancel();
     setState(() => _place = (part: part, pass: 0, through: 0));
+    _moved();
     _restartIfPlaying();
   }
 
@@ -348,11 +381,6 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
   void _push(Widget page) {
     if (_playing || _preparing) _pause();
     Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
-  }
-
-  double get _progress {
-    final total = _timeline.total;
-    return total == 0 ? 0 : _timeline.frameOf(_place) / total;
   }
 
   Widget _player(TuneSet set) => PlayerBar(
@@ -387,6 +415,16 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
                   ? ''
                   : 'Time ${_place.pass + 1} of $_repeats',
             ),
+          ),
+          IconButton(
+            tooltip: _showScore ? 'Show tunes' : 'Show score',
+            onPressed: _parts.isEmpty
+                ? null
+                : () {
+                    setState(() => _showScore = !_showScore);
+                    services.preferences.setBool('setScore', _showScore);
+                  },
+            icon: Icon(_showScore ? Icons.format_list_numbered : Icons.music_note),
           ),
           IconButton(
             tooltip: 'Previous tune',
@@ -517,6 +555,8 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
         ),
         body: set.tunes.isEmpty
             ? Center(child: Text('Add the first tune', style: theme.textTheme.titleMedium))
+            : _showScore && _place.part < _parts.length
+            ? _score(set.tunes[_parts[_place.part]])
             : Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 720),
@@ -533,7 +573,7 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-        floatingActionButton: FloatingActionButton.extended(
+        floatingActionButton: _showScore ? null : FloatingActionButton.extended(
           onPressed: () => _push(_PickPage(services: services, id: id)),
           icon: const Icon(Icons.add),
           label: const Text('Add tunes'),
@@ -541,6 +581,15 @@ class _SetPageState extends State<SetPage> with WidgetsBindingObserver {
         bottomNavigationBar: set.tunes.isEmpty ? null : _player(set),
       );
     },
+  );
+
+  Widget _score(Tune tune) => ScoreSheet(
+    engraver: services.engraver,
+    notation: tune.notation!,
+    through: _through,
+    onError: (_) => Center(
+      child: Text('${tune.title} can\'t be drawn as a score.', style: const TextStyle(color: inkColor)),
+    ),
   );
 
   Widget _row(BuildContext context, TuneSet set, int i) {

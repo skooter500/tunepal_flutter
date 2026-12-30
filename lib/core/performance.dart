@@ -260,12 +260,8 @@ Future<RenderedAudio?> synthesise(
   required int program,
   required bool natural,
 }) {
-  final notes = score.notes, onsets = score.onsets;
+  final notes = score.notes, onsets = score.onsets, seconds = score.seconds;
   return Isolate.run(() {
-    var seconds = 0.0;
-    for (final note in notes) {
-      seconds = math.max(seconds, note.start + note.duration);
-    }
     final played = natural ? playNaturally(notes, onsets, Feel.of(type)) : playExactly(notes);
     final plan = schedule(played, seconds, speed, program);
     return synthesiseEvents(soundFont, plan.events, plan.seconds);

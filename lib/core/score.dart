@@ -21,12 +21,21 @@ typedef Note = ({double start, double duration, double pitch, bool quick});
 /// of a whole note, and [rate] is how many of those there are to a second.
 typedef Onset = ({double time, double at, double beat, double bar, double rate});
 
+/// When a written note is played. [note] is the number of its [NoteBox].
+typedef Mark = ({double time, int note, int voice});
+
+/// Where a note is drawn in its block.
+typedef NoteBox = ({double left, double top, double right, double bottom});
+
 /// One staff system, or a block of text.
 class ScoreBlock {
-  const ScoreBlock(this.width, this.height, this.shapes);
+  const ScoreBlock(this.width, this.height, this.shapes, this.notes);
   final double width;
   final double height;
   final List<ScoreShape> shapes;
+
+  /// By number, in the order they were drawn.
+  final Map<int, NoteBox> notes;
 }
 
 /// [transform] is the affine matrix a, b, c, d, e, f, as in SVG.
@@ -76,23 +85,48 @@ class ScoreFont {
 }
 
 class Score {
-  const Score(this.blocks, this.notes, this.onsets, this.errors);
+  Score(this.blocks, this.notes, this.onsets, this.marks, this.errors);
   final List<ScoreBlock> blocks;
   final List<Note> notes;
   final List<Onset> onsets;
+
+  /// In order of time.
+  final List<Mark> marks;
   final String errors;
+
+  /// How long it takes to play at normal speed.
+  late final double seconds = notes.fold(0, (end, note) => math.max(end, note.start + note.duration));
+
+  /// The latest note in each voice at a [time], by number.
+  Set<int> playingAt(double time) {
+    final latest = <int, int>{};
+    for (final mark in marks) {
+      if (mark.time > time) break;
+      latest[mark.voice] = mark.note;
+    }
+    return latest.values.toSet();
+  }
 }
 
 const _setup = r'''
-var svg = "", errors = "", setTimeout = function () { return 0 };
+var svg = "", errors = "", drawing, drawn = 0, setTimeout = function () { return 0 };
 abc2svg.loadjs = function (file, done, failed) { if (failed) failed() };
 var user = {
   img_out: function (text) { svg += text + "\n" },
   errbld: function (severity, text) { errors += text + "\n" },
-  read_file: function () { return null }
+  read_file: function () { return null },
+  // Called after drawing each symbol. Says where the notes are, for SvgReader
+  anno_stop: function (type, start, stop, x, y, w, h, s) {
+    if (type != "note") return;
+    // Places in the ABC aren't enough, as macros put several notes in one
+    s.drawn = ++drawn;
+    drawing.out_svg('<rect class="abcr" data-note="' + s.drawn + '" x="');
+    drawing.out_sxsy(x, '" y="', y);
+    drawing.out_svg('" width="' + w.toFixed(1) + '" height="' + drawing.ah(h).toFixed(1) + '"/>\n');
+  }
 };
 function draw(notation, options) {
-  var abc = new abc2svg.Abc(user);
+  var abc = drawing = new abc2svg.Abc(user);
   svg = errors = "";
   abc.tosvg("options", options);
   abc.tosvg("tune", notation);
@@ -126,7 +160,7 @@ function addLastEnding(first, notes, played, play) {
   }
 }
 function engrave(notation, options) {
-  var abc, notes = [], onsets = [], tune, audio, player, play, played = null;
+  var abc, notes = [], onsets = [], marks = [], tune, audio, player, play, played = null;
   try {
     abc = draw(notation, options);
   } catch (e) {
@@ -138,7 +172,7 @@ function engrave(notation, options) {
     markBeats(tune[0], tune[1]);
     audio = ToAudio();
     audio.add(tune[0], tune[1], tune[3]);
-    play = ornamentPlayer(tune[0], notes, onsets);
+    play = ornamentPlayer(tune[0], notes, onsets, marks);
     player = {
       conf: { speed: 1 }, tgen: 3600, v_c: [], c_i: [],
       stop: false, s_end: null, s_cur: tune[0], repn: false, repv: 0,
@@ -158,7 +192,7 @@ function engrave(notation, options) {
       addLastEnding(tune[0], notes, played, play);
     }
   }
-  return JSON.stringify({ svg: svg, notes: notes, onsets: onsets, errors: errors });
+  return JSON.stringify({ svg: svg, notes: notes, onsets: onsets, marks: marks, errors: errors });
 }
 ''';
 
@@ -221,6 +255,10 @@ class ScoreEngraver {
             rate: (onset[4] as num).toDouble(),
           ),
       ],
+      [
+        for (final mark in result['marks'] as List)
+          (time: (mark[0] as num).toDouble(), note: mark[1] as int, voice: mark[2] as int),
+      ]..sort((a, b) => a.time.compareTo(b.time)),
       result['errors'] as String,
     );
   }
@@ -259,6 +297,7 @@ class SvgReader {
   // Later systems reuse the classes and shapes that earlier ones define
   final _classes = <String, Map<String, String>>{};
   final _definitions = <String, XmlElement>{};
+  var _notes = <int, NoteBox>{};
 
   List<ScoreBlock> read(String svg) {
     final blocks = <ScoreBlock>[];
@@ -276,8 +315,9 @@ class SvgReader {
           _readClasses(style.innerText);
         }
         final shapes = <ScoreShape>[];
+        _notes = {};
         _children(image, [1, 0, 0, 1, -size[0], -size[1]], _style(image, const _Style()), shapes);
-        blocks.add(ScoreBlock(size[2], size[3], shapes));
+        blocks.add(ScoreBlock(size[2], size[3], shapes, _notes));
       }
     }
     return blocks;
@@ -315,9 +355,14 @@ class SvgReader {
         _path(element.getAttribute('d') ?? '', transform, style, out);
       case 'rect':
         final w = _number(element, 'width'), h = _number(element, 'height');
-        // abc2svg adds invisible rectangles as click targets
-        if (element.getAttribute('class')?.startsWith('abcr') ?? false) return;
-        _path('M${_number(element, 'x')} ${_number(element, 'y')}h${w}v${h}h${-w}z', transform, style, out);
+        final x = _number(element, 'x'), y = _number(element, 'y');
+        if (element.getAttribute('class') == 'abcr') {
+          // Not drawn. See anno_stop
+          final note = int.tryParse(element.getAttribute('data-note') ?? '');
+          if (note != null) _notes[note] = _box(transform, x, y, w, h);
+          return;
+        }
+        _path('M$x ${y}h${w}v${h}h${-w}z', transform, style, out);
       case 'circle' || 'ellipse':
         final rx = _number(element, element.localName == 'circle' ? 'r' : 'rx');
         final ry = element.localName == 'circle' ? rx : _number(element, 'ry');
@@ -328,6 +373,12 @@ class SvgReader {
       case 'text':
         _text(element, transform, style, out);
     }
+  }
+
+  static NoteBox _box(List<double> m, double x, double y, double w, double h) {
+    final xs = [m[0] * x + m[2] * y + m[4], m[0] * (x + w) + m[2] * (y + h) + m[4]];
+    final ys = [m[1] * x + m[3] * y + m[5], m[1] * (x + w) + m[3] * (y + h) + m[5]];
+    return (left: xs.reduce(math.min), top: ys.reduce(math.min), right: xs.reduce(math.max), bottom: ys.reduce(math.max));
   }
 
   void _path(String data, List<double> matrix, _Style style, List<ScoreShape> out) {

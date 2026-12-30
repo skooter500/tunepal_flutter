@@ -44,8 +44,9 @@ function markBeats(first, voices) {
 
 // first is the tune's first symbol. notes gets [start, duration, pitch, quick],
 // with quick for grace notes and the like, and onsets gets [time, place in the
-// bar, beat, bar, units a second] for each note as written.
-function ornamentPlayer(first, notes, onsets) {
+// bar, beat, bar, units a second] for each note as written. marks gets [time, number
+// when drawn, voice] for following the score.
+function ornamentPlayer(first, notes, onsets, marks) {
   var CUT = .045, GRACE = .055, WRITTEN_ROLL = .07, TRILL = .075, QUAVER = 192,
       SCALE = [0, 2, 4, 5, 7, 9, 11],
       C = abc2svg.C, waiting = {}, played = {}, last = {}, s, g;
@@ -138,6 +139,14 @@ function ornamentPlayer(first, notes, onsets) {
     add(start, duration, pitch);
   }
 
+  function mark(s, start) {
+    var last = marks[marks.length - 1];
+    // Some macros write one note, and play several hidden ones in its place
+    if (!s.drawn) while (s && !(s.drawn && s.noplay)) s = s.ts_prev;
+    // Once for a chord
+    if (s && !(last && last[1] == s.drawn && last[0] == start)) marks.push([start, s.drawn, s.v]);
+  }
+
   // How long each of a group of grace notes lasts, in the time there is
   function graceLength(n, room) {
     return Math.min(n == 1 ? CUT : n < 4 ? GRACE : WRITTEN_ROLL, room * (n < 4 ? .4 : .75) / n);
@@ -210,6 +219,7 @@ function ornamentPlayer(first, notes, onsets) {
     if (w && w.main == s && w.mainStart == start) start = w.newStart;
     else waiting[s.v] = null;
     duration = end - start;
+    mark(s, start);
     if (s.beat && s.pdur > 0) onsets.push([start, s.beat.at, s.beat.length, s.beat.bar, s.dur / s.pdur]);
     units = s.dur * duration / s.pdur;
     // Only the top of a chord is ornamented

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/instruments.dart';
@@ -20,8 +21,8 @@ class PlayerBar extends StatelessWidget {
     this.top,
   });
 
-  /// Up to 1.
-  final double progress;
+  /// Up to 1, or null before starting.
+  final ValueListenable<double?> progress;
   final bool playing;
 
   /// Null when there's nothing to play.
@@ -48,7 +49,10 @@ class PlayerBar extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          LinearProgressIndicator(value: progress.clamp(0, 1), minHeight: 3),
+          ValueListenableBuilder(
+            valueListenable: progress,
+            builder: (_, value, _) => LinearProgressIndicator(value: (value ?? 0).clamp(0, 1), minHeight: 3),
+          ),
           ?top,
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),

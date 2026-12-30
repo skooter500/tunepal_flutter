@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Cuts a General MIDI SoundFont down to the instruments the app offers.
+"""Cuts a General MIDI SoundFont down to the instruments the app offers, and adds
+the tin whistle from tin_whistle.py. The app's own SoundFont works as the source
+too, to change the whistle alone. Needs NumPy.
 
 Usage: python3 tool/subset_soundfont.py FluidR3_GM.sf2 assets/sounds/tunepal.sf2
 """
+import math
 import struct
 import sys
 
-PROGRAMS = [73, 78, 40, 21, 105, 46, 109, 25]  # as in lib/core/instruments.dart
+import numpy as np
+
+import tin_whistle
+
+PROGRAMS = [73, 40, 21, 105, 46, 109, 25]  # as in lib/core/instruments.dart
+WHISTLE = 78
 
 GEN_INSTRUMENT, GEN_SAMPLE = 41, 53
 PAD = 46  # zero samples the format requires after each sample
@@ -27,6 +35,36 @@ def records(blob, size):
 
 def chunk(name, body):
     return name.encode() + struct.pack("<I", len(body)) + body + b"\0" * (len(body) & 1)
+
+
+def add_whistle(out, pool):
+    def zone(bag_table, gen_table, mod_table, generators):
+        out[bag_table].append(struct.pack("<HH", len(out[gen_table]), len(out[mod_table])))
+        out[gen_table].extend(struct.pack("<Hh", *generator) for generator in generators)
+
+    out["phdr"].append(b"Tin Whistle".ljust(20, b"\0") + struct.pack("<HHHIII", WHISTLE, 0, len(out["pbag"]), 0, 0, 0))
+    zone("pbag", "pgen", "pmod", [(GEN_INSTRUMENT, len(out["inst"]))])
+    out["inst"].append(b"Tin Whistle".ljust(20, b"\0") + struct.pack("<H", len(out["ibag"])))
+    written = list(tin_whistle.WRITTEN)
+    for i, key in enumerate(written):
+        # It sounds an octave above the music
+        sound, loop_start, loop_end = tin_whistle.note(key + 12)
+        base = len(pool) // 2
+        # A few samples past the loop, for smooth interpolation
+        sound = np.concatenate([sound, sound[loop_start:loop_start + 16]])
+        pool.extend((np.clip(sound, -1, 1) * 32767).astype("<i2").tobytes() + b"\0" * (PAD * 2))
+        low = 0 if i == 0 else key
+        high = 127 if i == len(written) - 1 else written[i + 1] - 1
+        zone("ibag", "igen", "imod", [
+            (43, low | high << 8 if high < 128 else 0),  # keys
+            (38, round(1200 * math.log2(0.06))),  # release, in timecents
+            (54, 1),  # loop
+            (58, key),  # the key that plays it as it is
+            (GEN_SAMPLE, len(out["shdr"])),
+        ])
+        out["shdr"].append(f"Whistle {key}".encode().ljust(20, b"\0") + struct.pack(
+            "<5IBbHH", base, base + len(sound), base + loop_start, base + loop_end,
+            tin_whistle.RATE, key, 0, 0, 1))
 
 
 def main(source, target):
@@ -99,6 +137,8 @@ def main(source, target):
         bag_end = struct.unpack_from("<H", tables["inst"][old + 1], 20)[0]
         first = copy_zones(range(bag, bag_end), "ibag", "igen", "imod", GEN_SAMPLE, add_sample)
         out["inst"].append(raw[:20] + struct.pack("<H", first))
+
+    add_whistle(out, pool)
 
     # Every table ends in a terminal record
     out["phdr"].append(b"EOP".ljust(20, b"\0") + struct.pack("<HHHIII", 0, 0, len(out["pbag"]), 0, 0, 0))

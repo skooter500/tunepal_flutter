@@ -57,12 +57,15 @@ screens, set `SCREENSHOTS` to a folder that exists.
 
 ## Regenerating the SoundFont
 
-`assets/sounds/tunepal.sf2` holds eight instruments cut from FluidR3 GM
-(in Debian and Ubuntu's `fluid-soundfont-gm` package):
+`assets/sounds/tunepal.sf2` holds seven instruments cut from FluidR3 GM
+(in Debian and Ubuntu's `fluid-soundfont-gm` package), and a tin whistle that
+`tool/tin_whistle.py` makes from scratch, modelled on recordings of D whistles.
+It needs NumPy:
 
     python3 tool/subset_soundfont.py FluidR3_GM.sf2 assets/sounds/tunepal.sf2
 
-To change the instruments, edit `PROGRAMS` in that script and
+To change only the whistle, use a copy of `tunepal.sf2` as the source. To change the
+other instruments, edit `PROGRAMS` in that script and
 `lib/core/instruments.dart`.
 
 ## Licences
